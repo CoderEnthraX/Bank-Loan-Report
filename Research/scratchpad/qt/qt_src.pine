@@ -141,6 +141,7 @@ minRrIn  = input.float(1.0, "Min reward:risk to TP1 (0 = off)", minval = 0.0, st
 p1In     = input.float(50.0, "Close at TP1 % · TP2 % (rest at TP3)", minval = 0.0, maxval = 100.0, step = 5.0, inline = "pp", group = GRP_X)
 p2In     = input.float(25.0, "", minval = 0.0, maxval = 100.0, step = 5.0, inline = "pp", group = GRP_X, tooltip = "100 / 0 = everything at TP1. If TP1 % + TP2 % is over 100, TP2 gets what is left.")
 beIn     = input.string(BE_TP1, "Move the stop to entry", options = [BE_TP1, BE_TP2, BE_OFF], group = GRP_X)
+brkIn    = input.int(17, "Daily break starts (NY hour, 18 = none)", minval = 12, maxval = 18, group = GRP_X, tooltip = "Gold CFDs pause 17:00-18:00 New York. The candle that closes at this hour counts as the last candle of the day, the NY PM session and its last 90 minutes (for the time exit and the entry block before it). 18 = the feed has no break.")
 txIn     = input.string(TX_CYC, "Time exit", options = [TX_CYC, TX_DAY, TX_OFF], group = GRP_X, tooltip = "End of the trade level's cycle: a Session-level trade is closed when its 6-hour session ends.\nEnd of the trading day: 18:00 New York (the last candle before it).")
 //#S
 
@@ -237,6 +238,7 @@ type Lv
     int    ck      = na
     int    qk      = na
     bool   lastBar = false
+    bool   full    = false
     bool   cv      = false
     int    cT      = na
     float  cHi     = na
@@ -357,8 +359,6 @@ f_cisd(int d, int off0) =>
             k += 1
         if na(lvl)
             lvl := d < 0 ? hL.get(off0) : hH.get(off0)
-    else
-        lvl := d < 0 ? low : high
     lvl
 
 // PSP: at the extreme candle gold and B closed in opposite colours
@@ -395,14 +395,15 @@ f_comb(bool x1, bool x2) => useB1 and useB2 ? (bothB ? x1 and x2 : x1 or x2) : u
 f_qName(int i, int qi) => qi < 0 ? "-" : i == 2 ? (qi == 0 ? "Mon" : qi == 1 ? "Tue" : qi == 2 ? "Wed" : friJn ? "Thu-Fri" : "Thu") : i == 3 ? (qi == 0 ? "Asia" : qi == 1 ? "London" : qi == 2 ? "NY AM" : "NY PM") : "Q" + str.tostring(qi + 1)
 
 // one level, one closed candle: roll the quarters, update the current quarter, find / update / end SMTs
-f_level(Lv L) =>
+f_level(Lv L, int tcE) =>
     L.fresh := false
     [qi, ck, qk] = f_ids(L.idx, time)
-    [qn, ckn, qkn] = f_ids(L.idx, time_close)
+    [qn, ckn, qkn] = f_ids(L.idx, tcE)
     L.lastBar := ckn != ck
     if na(L.qk) or qk != L.qk
         bool newCyc = na(L.ck) or ck != L.ck
-        if L.cv
+        bool wasNa  = na(L.qk)
+        if L.cv and L.full
             L.pv    := true
             L.pq    := L.q
             L.pcHi  := L.cHi
@@ -445,7 +446,8 @@ f_level(Lv L) =>
             if L.age > expIn
                 L.dir := 0
                 L.st  := "expired"
-        if qi == 1 and na(L.tOpen)
+        L.full := not wasNa
+        if qi == 1 and na(L.tOpen) and not wasNa
             L.tOpen := open
             if L.on and f_showTo(L.idx)
                 L.toLn := line.new(time, open, time_close, open, xloc = xloc.bar_time, color = toCol, style = line.style_dashed, width = L.idx == tLv ? 2 : 1)
@@ -643,14 +645,16 @@ int tsNow = time + 21600000
 int dwNow = dayofweek(tsNow, TZ)
 int dqNow = math.floor(hour(tsNow, TZ) / 6.0)
 int dkNow = year(tsNow, TZ) * 10000 + month(tsNow, TZ) * 100 + dayofmonth(tsNow, TZ)
-[dq2, dck2, dqk2] = f_ids(3, time_close)
+int tcNy  = hour(time_close, TZ)
+int tcEff = brkIn < 18 and tcNy >= brkIn and tcNy < 18 and dayofmonth(time_close, TZ) == dayofmonth(time, TZ) ? timestamp(TZ, year(time_close, TZ), month(time_close, TZ), dayofmonth(time_close, TZ), 18, 0) : time_close
+[dq2, dck2, dqk2] = f_ids(3, tcEff)
 bool dayLast = dck2 != dkNow
 
 if barstate.isconfirmed and lvs.size() == 6
     for i = 0 to 5
         Lv Lx = lvs.get(i)
         Lx.on := f_avail(i)
-        f_level(Lx)
+        f_level(Lx, tcEff)
     Lv T = lvs.get(tLv)
     if na(dayKey) or dkNow != dayKey
         dayKey := dkNow
@@ -887,27 +891,43 @@ float  unitsPer = unitsIn > 0 ? unitsIn : unitsAu
 float  costLot = commIn + spreadIn * syminfo.pointvalue * unitsPer
 if evExit and strategy.position_size != 0
     strategy.close_all(comment = exWhy)
+var float sq1 = 0.0
+var float sq2 = 0.0
+var float sq3 = 0.0
 if evEnter
     float lossLot = trRk * syminfo.pointvalue * unitsPer + costLot
     float lots = sizeIn == SZ_LOT ? lotsIn : sizeIn == SZ_PCT ? math.max(0.0, strategy.equity) * pctIn / 100.0 / lossLot : riskIn / lossLot
     lots := math.max(stepIn, math.floor(lots / stepIn + 1e-9) * stepIn)
+    // leg sizes in whole lot steps; the last open leg takes the rest so the whole position always has an exit
+    float l1 = lg1 ? math.min(lots, math.round(lots * pc1 / stepIn) * stepIn) : 0.0
+    float l2 = lg2 ? math.min(lots - l1, math.round(lots * pc2 / stepIn) * stepIn) : 0.0
+    float l3 = lots - l1 - l2
+    if not lg3
+        if lg2
+            l2 += l3
+        else
+            l1 += l3
+        l3 := 0.0
+    sq1 := l1 * unitsPer
+    sq2 := l2 * unitsPer
+    sq3 := l3 * unitsPer
     string eid = trDir > 0 ? "Long" : "Short"
     strategy.entry(eid, trDir > 0 ? strategy.long : strategy.short, qty = lots * unitsPer, comment = trTag)
-    if lg1
-        strategy.exit("TP1", eid, qty_percent = pc1 * 100.0, limit = trT1, stop = trS, comment_profit = "TP1", comment_loss = "SL")
-    if lg2
-        strategy.exit("TP2", eid, qty_percent = lg3 ? pc2 * 100.0 : 100.0, limit = trT2, stop = trS, comment_profit = "TP2", comment_loss = "SL")
-    if lg3
-        strategy.exit("TP3", eid, qty_percent = 100.0, limit = trT3, stop = trS, comment_profit = "TP3", comment_loss = "SL")
+    if sq1 > 0
+        strategy.exit("TP1", eid, qty = sq1, limit = trT1, stop = trS, comment_profit = "TP1", comment_loss = "SL")
+    if sq2 > 0
+        strategy.exit("TP2", eid, qty = sq2, limit = trT2, stop = trS, comment_profit = "TP2", comment_loss = "SL")
+    if sq3 > 0
+        strategy.exit("TP3", eid, qty = sq3, limit = trT3, stop = trS, comment_profit = "TP3", comment_loss = "SL")
 if evBe and trDir != 0 and strategy.position_size != 0
-    string bid = trDir > 0 ? "Long" : "Short"
-    if lg1
-        strategy.exit("TP1", bid, qty_percent = pc1 * 100.0, limit = trT1, stop = trS, comment_profit = "TP1", comment_loss = "BE")
-    if lg2
-        strategy.exit("TP2", bid, qty_percent = lg3 ? pc2 * 100.0 : 100.0, limit = trT2, stop = trS, comment_profit = "TP2", comment_loss = "BE")
-    if lg3
-        strategy.exit("TP3", bid, qty_percent = 100.0, limit = trT3, stop = trS, comment_profit = "TP3", comment_loss = "BE")
+    string beId = trDir > 0 ? "Long" : "Short"
+    if lg1 and sq1 > 0
+        strategy.exit("TP1", beId, qty = sq1, limit = trT1, stop = trS, comment_profit = "TP1", comment_loss = "BE")
+    if lg2 and sq2 > 0
+        strategy.exit("TP2", beId, qty = sq2, limit = trT2, stop = trS, comment_profit = "TP2", comment_loss = "BE")
+    if lg3 and sq3 > 0
+        strategy.exit("TP3", beId, qty = sq3, limit = trT3, stop = trS, comment_profit = "TP3", comment_loss = "BE")
 // the engine is flat but TradingView still holds a position (its fill path took a target the engine counted as a stop)
-if trDir == 0 and not evEnter and strategy.position_size != 0
+if trDir == 0 and not evEnter and not evExit and strategy.position_size != 0
     strategy.close_all(comment = "sync")
 //#E

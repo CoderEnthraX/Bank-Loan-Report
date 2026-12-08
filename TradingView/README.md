@@ -78,7 +78,8 @@ Day and Week SMTs.
    and the far end of its previous quarter. Missing targets are filled with 1R, 2R and 3R; you can also choose fixed R targets.
    - The trade needs at least 1R to TP1.
    - 50% closes at TP1, 25% at TP2 and the rest at TP3. The stop moves to entry after TP1.
-7. **Exit** at the end of the trade level's cycle (the 6-hour session).
+7. **Exit** at the end of the trade level's cycle (the 6-hour session). Gold CFDs pause 17:00-18:00 New York, so the candle that
+   closes at 17:00 counts as the last one of the day (setting *Daily break starts*, 18 = no break).
 8. **Filters:** Monday to Thursday, the London, NY AM and NY PM sessions, one trade per quarter, at most 3 a day.
 
 **The table** shows, for each level:
