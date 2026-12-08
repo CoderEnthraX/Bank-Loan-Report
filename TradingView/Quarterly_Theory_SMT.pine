@@ -1,0 +1,843 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//  QUARTERLY THEORY SMT: Sequential SMT + True Open (indicator)
+//
+//  The same engine as Quarterly_Theory_SMT_Strategy.pine: the same SMTs, signals and trades. The indicator
+//  follows each trade on the chart's candles and counts the results in R in its table.
+//
+//  WHAT IT DOES
+//   1. Time is split into cycles of 4 quarters, in New York time (summer time handled). The trading day starts at
+//      18:00 New York. Levels: Year (3-month quarters), Month (weekly quarters: days 1-7, 8-14, 15-21, 22-end),
+//      Week (Mon, Tue, Wed, Thu; Friday skipped or joined to Thursday), Day (4 x 6 hours: Asia 18-00, London 00-06,
+//      NY AM 06-12, NY PM 12-18), Session (each 6-hour quarter in 4 x 90 minutes) and 90 minutes (4 x 22.5 minutes).
+//   2. True Open of a cycle = the open of its Q2 (day: 00:00 NY; NY AM session: 07:30 NY).
+//   3. Sequential SMT: each quarter is compared with the quarter before it, at every level at the same time.
+//      Bearish: gold takes the previous quarter's high and silver (or DXY, inverted) does not, or the other way
+//      round (B-led, optional). Bullish: the same at the lows. By default it needs a close back inside the
+//      previous quarter's range. An SMT ends when price closes beyond its extreme, when B catches up in the same
+//      quarter, when it is replaced by a newer SMT on the same level, or after N more quarters.
+//   4. Trade: an SMT on the TRADE level, in the allowed quarters (default Q2 and Q3), on the far side of that cycle's
+//      True Open, in the direction of the BIAS level's SMT (default: one level up). Entry on the CISD (a close
+//      through the open of the last up-move into an SMT high / down-move into an SMT low) or on the SMT close.
+//      Stop beyond the SMT extreme + a buffer. Targets: the True Open, the opposite end of the previous quarter,
+//      the bias level's True Open / previous-quarter extreme (or fixed R). Optional exit at the end of the cycle.
+//   Nothing repaints: everything is decided on closed candles. The other symbols come from request.security on
+//   the chart's timeframe without lookahead.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+indicator("Quarterly Theory SMT [Sequential SMT + True Open]", shorttitle = "QT-SMT", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
+
+// ═══ CONSTANTS ═══════════════════════════════════════════════════════════════════════════
+TZ      = "America/New_York"
+L0      = "Year (3-month quarters)"
+L1      = "Month (weekly quarters)"
+L2      = "Week (daily quarters)"
+L3      = "Day (6-hour quarters)"
+L4      = "Session (90-minute quarters)"
+L5      = "90 minutes (22.5-minute quarters)"
+A_CHART = "Chart symbol"
+A_OTHER = "Other symbol"
+B_SIL   = "Silver"
+B_DXY   = "DXY (inverted)"
+B_AND   = "Silver AND DXY"
+B_OR    = "Silver OR DXY"
+BL_AUTO = "Auto (one level up)"
+BM_NEAR = "Nearest (the bias level only)"
+BM_ALL  = "All higher levels with an SMT"
+BM_OFF  = "Off"
+NB_SKIP = "Skip the trade"
+NB_TO   = "Use the bias level's True Open"
+NB_TAKE = "Take the trade"
+FR_SKIP = "Skip Friday"
+FR_JOIN = "Friday joins Thursday (Q4)"
+EN_CISD = "CISD (close through the last move's open)"
+EN_SMT  = "SMT close"
+TP_Q    = "Quarter levels (True Open, quarter ends)"
+TP_R    = "Fixed R"
+BE_TP1  = "After TP1"
+BE_TP2  = "After TP2"
+BE_OFF  = "Never"
+TX_CYC  = "End of the trade level's cycle"
+TX_DAY  = "End of the trading day"
+TX_OFF  = "Off"
+DB_T    = "Trade level"
+DB_TB   = "Trade + bias level"
+DB_OFF  = "Off"
+DS_ALL  = "All levels"
+SS_TH   = "Trade level and higher"
+
+// ═══ INPUTS ══════════════════════════════════════════════════════════════════════════════
+GRP_A = "1 · Assets for the SMT"
+aSrcIn  = input.string(A_CHART, "Asset A (gold)", options = [A_CHART, A_OTHER], group = GRP_A, tooltip = "Chart symbol: the SMT uses the chart's own candles (put this on your gold chart).\nOther symbol: the SMT reads gold from the symbol below (any gold feed: XAUUSD, GOLD, GC1!...). Entries, stops and targets always use the chart's prices.")
+aSymIn  = input.symbol("OANDA:XAUUSD", "Asset A symbol (when Other symbol)", group = GRP_A)
+bModeIn = input.string(B_SIL, "Asset B", options = [B_SIL, B_DXY, B_AND, B_OR], group = GRP_A, tooltip = "Silver moves WITH gold. The dollar index moves AGAINST gold, so it is turned upside down (its low counts as a high).\nSilver AND DXY: both must diverge from gold (fewer, stronger SMTs). Silver OR DXY: either one is enough.")
+b1SymIn = input.symbol("OANDA:XAGUSD", "Silver symbol (moves with gold)", group = GRP_A)
+b2SymIn = input.symbol("TVC:DXY", "Dollar index symbol (moves against gold)", group = GRP_A)
+revIn   = input.bool(true, "Count B-led SMTs too (B breaks the level, gold does not)", group = GRP_A)
+closeIn = input.bool(true, "SMT needs a close back inside the previous quarter", group = GRP_A, tooltip = "On: the asset that broke the previous quarter's high (low) must close back below (above) it. Off: the divergence alone is enough.")
+crossIn = input.bool(true, "Compare Q1 with the previous cycle's Q4", group = GRP_A, tooltip = "On: the chain runs across cycles (today's Asia vs yesterday's NY PM, Monday vs last Thursday). Off: Q1 of each cycle is not compared.")
+
+GRP_Q = "2 · Quarters and bias"
+tradeLvIn = input.string(L4, "Trade level (entry SMTs)", options = [L0, L1, L2, L3, L4, L5], group = GRP_Q, tooltip = "The cycle whose quarter-to-quarter SMTs give the entries. Default: Session = each 6-hour session in 4 x 90 minutes.\nA level needs at least 2 chart candles per quarter (1 for Week, Month and Year): 90 minutes needs a chart of 10 minutes or less, Session 45 minutes or less, Day 3 hours or less.")
+biasLvIn  = input.string(BL_AUTO, "Bias level", options = [BL_AUTO, L0, L1, L2, L3, L4], group = GRP_Q, tooltip = "The higher cycle whose SMT gives the direction. Auto = one level above the trade level (Session -> Day). A level that is not above the trade level counts as Auto.")
+biasMdIn  = input.string(BM_NEAR, "Bias check", options = [BM_NEAR, BM_ALL, BM_OFF], group = GRP_Q, tooltip = "Nearest: only the bias level's active SMT must point the same way as the trade.\nAll higher: every level above the trade level that has an active SMT must agree.\nOff: every trade-level SMT can be traded.")
+noBiasIn  = input.string(NB_TO, "When the bias has no active SMT", options = [NB_SKIP, NB_TO, NB_TAKE], group = GRP_Q, tooltip = "Use the bias level's True Open: buy only below it, sell only above it (no trade before its Q2 has started).")
+friIn     = input.string(FR_SKIP, "Friday in the week's quarters", options = [FR_SKIP, FR_JOIN], group = GRP_Q, tooltip = "Week level only. Skip Friday: Mon-Thu are Q1-Q4 and Friday is not part of any quarter (Monday is compared with Thursday). Friday joins Thursday: Q4 = Thursday + Friday.")
+expIn     = input.int(4, "An SMT expires after N more quarters", minval = 1, maxval = 16, group = GRP_Q)
+
+GRP_E = "3 · Entry"
+entryIn = input.string(EN_CISD, "Entry", options = [EN_CISD, EN_SMT], group = GRP_E, tooltip = "CISD: after a bearish SMT, sell when a candle closes below the open of the last up-move into the SMT high (buy: above the open of the last down-move into the SMT low).\nSMT close: enter at the close of the candle that confirms the SMT.")
+waitIn  = input.int(12, "CISD wait (candles)", minval = 1, maxval = 500, group = GRP_E, tooltip = "The CISD must come within this many candles after the SMT, while the SMT is still active.")
+eq1In   = input.bool(false, "Trade SMTs formed in Q1 · Q2 · Q3 · Q4", inline = "eq", group = GRP_E)
+eq2In   = input.bool(true, "", inline = "eq", group = GRP_E)
+eq3In   = input.bool(true, "", inline = "eq", group = GRP_E)
+eq4In   = input.bool(false, "", inline = "eq", group = GRP_E, tooltip = "The trade level's quarter in which the SMT formed. Q2 = the manipulation quarter (the classic setup), Q3 = distribution.")
+toFltIn = input.bool(true, "SMT on the far side of the True Open", group = GRP_E, tooltip = "Sell only when the SMT high is above the trade cycle's True Open; buy only when the SMT low is below it. No trade before Q2 of the cycle has started.")
+pspIn   = input.bool(false, "Entry needs a PSP at the SMT extreme", group = GRP_E, tooltip = "PSP: at the candle of the SMT extreme, gold and B closed in opposite colours (B inverted for DXY).")
+oneQIn  = input.bool(true, "One trade per trade-level quarter", group = GRP_E)
+maxDIn  = input.int(3, "Max trades per day", minval = 1, maxval = 100, group = GRP_E)
+dMonIn  = input.bool(true, "Days: Mon · Tue · Wed · Thu · Fri", inline = "dw", group = GRP_E)
+dTueIn  = input.bool(true, "", inline = "dw", group = GRP_E)
+dWedIn  = input.bool(true, "", inline = "dw", group = GRP_E)
+dThuIn  = input.bool(true, "", inline = "dw", group = GRP_E)
+dFriIn  = input.bool(false, "", inline = "dw", group = GRP_E, tooltip = "Trading days (the trading day starts at 18:00 New York the evening before).")
+sAsIn   = input.bool(false, "Sessions: Asia · London · NY AM · NY PM", inline = "ss", group = GRP_E)
+sLoIn   = input.bool(true, "", inline = "ss", group = GRP_E)
+sAmIn   = input.bool(true, "", inline = "ss", group = GRP_E)
+sPmIn   = input.bool(true, "", inline = "ss", group = GRP_E, tooltip = "New York time: Asia 18:00-00:00, London 00:00-06:00, NY AM 06:00-12:00, NY PM 12:00-18:00. Checked at the entry candle.")
+
+GRP_X = "4 · Stop, targets and exit"
+atrLenIn = input.int(14, "ATR length · Stop buffer (x ATR)", minval = 1, maxval = 500, inline = "atr", group = GRP_X)
+bufIn    = input.float(0.1, "", minval = 0.0, step = 0.05, inline = "atr", group = GRP_X, tooltip = "Stop = the SMT extreme (the swept high / low) + this buffer.")
+maxStpIn = input.float(4.0, "Max stop (x ATR, 0 = off)", minval = 0.0, step = 0.5, group = GRP_X)
+tpModeIn = input.string(TP_Q, "Targets", options = [TP_Q, TP_R], group = GRP_X, tooltip = "Quarter levels: the trade cycle's True Open, the opposite end of the previous quarter, the bias level's True Open and the opposite end of its previous quarter; the levels in profit, nearest first. Missing targets are filled with the fixed R values below.\nFixed R: TP1 / TP2 / TP3 at the R values below.")
+r1In     = input.float(1.0, "Fixed R: TP1 · TP2 · TP3", minval = 0.1, step = 0.1, inline = "rr", group = GRP_X)
+r2In     = input.float(2.0, "", minval = 0.1, step = 0.1, inline = "rr", group = GRP_X)
+r3In     = input.float(3.0, "", minval = 0.1, step = 0.1, inline = "rr", group = GRP_X)
+minRrIn  = input.float(1.0, "Min reward:risk to TP1 (0 = off)", minval = 0.0, step = 0.1, group = GRP_X)
+p1In     = input.float(50.0, "Close at TP1 % · TP2 % (rest at TP3)", minval = 0.0, maxval = 100.0, step = 5.0, inline = "pp", group = GRP_X)
+p2In     = input.float(25.0, "", minval = 0.0, maxval = 100.0, step = 5.0, inline = "pp", group = GRP_X, tooltip = "100 / 0 = everything at TP1. If TP1 % + TP2 % is over 100, TP2 gets what is left.")
+beIn     = input.string(BE_TP1, "Move the stop to entry", options = [BE_TP1, BE_TP2, BE_OFF], group = GRP_X)
+txIn     = input.string(TX_CYC, "Time exit", options = [TX_CYC, TX_DAY, TX_OFF], group = GRP_X, tooltip = "End of the trade level's cycle: a Session-level trade is closed when its 6-hour session ends.\nEnd of the trading day: 18:00 New York (the last candle before it).")
+
+GRP_D = "6 · Display"
+boxIn    = input.string(DB_T, "Quarter boxes", options = [DB_T, DB_TB, DB_OFF], group = GRP_D)
+toShowIn = input.string(DB_TB, "True Open lines", options = [DB_T, DB_TB, DS_ALL, DB_OFF], group = GRP_D)
+smtShIn  = input.string(SS_TH, "SMTs drawn for", options = [SS_TH, DS_ALL, DB_TB], group = GRP_D)
+prevIn   = input.bool(true, "Previous quarter high / low (trade level)", group = GRP_D)
+pspShIn  = input.bool(true, "Mark PSP candles", group = GRP_D)
+trShIn   = input.bool(true, "Trades (entry, stop, targets)", group = GRP_D)
+tblIn    = input.bool(true, "Table", inline = "tb", group = GRP_D)
+tblPosIn = input.string("Top Right", "", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], inline = "tb", group = GRP_D)
+bullCol  = input.color(#26a69a, "Bullish · Bearish · True Open", inline = "cl", group = GRP_D)
+bearCol  = input.color(#ef5350, "", inline = "cl", group = GRP_D)
+toCol    = input.color(#ffb74d, "", inline = "cl", group = GRP_D)
+
+// ═══ ENGINE ══════════════════════════════════════════════════════════════════════════════
+bool useB1  = bModeIn != B_DXY
+bool useB2  = bModeIn != B_SIL
+bool bothB  = bModeIn == B_AND
+bool friJn  = friIn == FR_JOIN
+
+// other symbols on the chart's timeframe; gaps_on = na when that symbol has no candle at this time
+[xaH, xaL, xaC, xaO] = request.security(aSymIn, timeframe.period, [high, low, close, open], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+[b1H, b1L, b1C, b1O] = request.security(b1SymIn, timeframe.period, [high, low, close, open], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+[x2H, x2L, x2C, x2O] = request.security(b2SymIn, timeframe.period, [high, low, close, open], gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+bool  aOther = aSrcIn == A_OTHER
+float aH  = aOther ? xaH : high
+float aL  = aOther ? xaL : low
+float aC  = aOther ? xaC : close
+// the dollar index turned upside down: its low becomes the high
+float b2H = -x2L
+float b2L = -x2H
+float b2C = -x2C
+float b2O = -x2O
+float atr = ta.atr(atrLenIn)
+
+// quarter index (0-3, -1 = not part of a quarter), cycle key and quarter key of level lv at time t
+f_ids(int lv, int t) =>
+    int ts  = t + 21600000
+    int y   = year(ts, TZ)
+    int mo  = month(ts, TZ)
+    int d   = dayofmonth(ts, TZ)
+    int h   = hour(ts, TZ)
+    int mi  = minute(ts, TZ)
+    int sc  = second(ts, TZ)
+    int dw  = dayofweek(ts, TZ)
+    int dk  = y * 10000 + mo * 100 + d
+    int blk = math.floor(h / 6.0)
+    int m6  = (h % 6) * 60 + mi
+    int qi  = -1
+    int ck  = 0
+    if lv == 0
+        qi := math.floor((mo - 1) / 3.0)
+        ck := y
+    else if lv == 1
+        qi := math.min(3, math.floor((d - 1) / 7.0))
+        ck := y * 100 + mo
+    else if lv == 2
+        int dn = math.floor(timestamp("UTC", y, mo, d, 0, 0) / 86400000.0)
+        ck := math.floor((dn + 3) / 7.0)
+        qi := dw == dayofweek.monday ? 0 : dw == dayofweek.tuesday ? 1 : dw == dayofweek.wednesday ? 2 : dw == dayofweek.thursday ? 3 : dw == dayofweek.friday and friJn ? 3 : -1
+    else if lv == 3
+        qi := blk
+        ck := dk
+    else if lv == 4
+        qi := math.floor(m6 / 90.0)
+        ck := dk * 10 + blk
+    else
+        int s90 = (m6 % 90) * 60 + sc
+        qi := math.floor(s90 / 1350.0)
+        ck := (dk * 10 + blk) * 10 + math.floor(m6 / 90.0)
+    [qi, ck, ck * 10 + qi]
+
+f_lvIdx(string s) => s == L0 ? 0 : s == L1 ? 1 : s == L2 ? 2 : s == L3 ? 3 : s == L4 ? 4 : 5
+
+type Lv
+    int    idx
+    string tag
+    string name
+    bool   on      = false
+    int    q       = -1
+    int    ck      = na
+    int    qk      = na
+    bool   lastBar = false
+    bool   cv      = false
+    int    cT      = na
+    float  cHi     = na
+    float  cLo     = na
+    int    cHiT    = na
+    int    cLoT    = na
+    int    cHiB    = na
+    int    cLoB    = na
+    float  aHi     = na
+    float  aLo     = na
+    float  b1Hi    = na
+    float  b1Lo    = na
+    float  b2Hi    = na
+    float  b2Lo    = na
+    bool   pv      = false
+    int    pq      = -1
+    float  pcHi    = na
+    float  pcLo    = na
+    int    pcHiT   = na
+    int    pcLoT   = na
+    float  paHi    = na
+    float  paLo    = na
+    float  pb1Hi   = na
+    float  pb1Lo   = na
+    float  pb2Hi   = na
+    float  pb2Lo   = na
+    float  tOpen   = na
+    int    dir     = 0
+    int    sid     = 0
+    int    sQk     = na
+    int    sQ      = -1
+    int    age     = 0
+    float  ext     = na
+    int    extT    = na
+    int    extB    = na
+    float  cisd    = na
+    bool   psp     = false
+    bool   bLed    = false
+    bool   fresh   = false
+    bool   bearDn  = false
+    bool   bullDn  = false
+    int    lastDir = 0
+    int    lastQ   = -1
+    string st      = "none"
+    line   sLn     = na
+    label  sLb     = na
+    line   toLn    = na
+    label  toLb    = na
+    box    qBx     = na
+    line   phLn    = na
+    line   plLn    = na
+
+var array<Lv> lvs = array.new<Lv>()
+if barstate.isfirst
+    lvs.push(Lv.new(0, "Y", L0))
+    lvs.push(Lv.new(1, "M", L1))
+    lvs.push(Lv.new(2, "W", L2))
+    lvs.push(Lv.new(3, "D", L3))
+    lvs.push(Lv.new(4, "S", L4))
+    lvs.push(Lv.new(5, "90", L5))
+
+int   tfSec = timeframe.in_seconds(timeframe.period)
+f_qLen(int i) => i == 0 ? 7776000 : i == 1 ? 604800 : i == 2 ? 86400 : i == 3 ? 21600 : i == 4 ? 5400 : 1350
+f_avail(int i) => tfSec * (i <= 2 ? 1 : 2) <= f_qLen(i) and (i <= 2 or timeframe.isintraday)
+
+int tLv = f_lvIdx(tradeLvIn)
+int bSel = biasLvIn == BL_AUTO ? tLv - 1 : f_lvIdx(biasLvIn)
+int bLv = bSel >= tLv ? tLv - 1 : bSel
+
+// display choices per level
+f_showBox(int i) => boxIn == DB_T ? i == tLv : boxIn == DB_TB ? (i == tLv or i == bLv) : false
+f_showTo(int i) => toShowIn == DS_ALL ? true : toShowIn == DB_T ? i == tLv : toShowIn == DB_TB ? (i == tLv or i == bLv) : false
+f_showSmt(int i) => smtShIn == DS_ALL ? true : smtShIn == SS_TH ? i <= tLv : (i == tLv or i == bLv)
+f_lw(int i) => i <= 2 ? 3 : i == 3 ? 2 : 1
+
+// the last 1,000 candles (index 0 = this candle): read inside functions without the [] operator
+var array<float> hO  = array.new_float()
+var array<float> hC  = array.new_float()
+var array<float> hH  = array.new_float()
+var array<float> hL  = array.new_float()
+var array<float> h1O = array.new_float()
+var array<float> h1C = array.new_float()
+var array<float> h2O = array.new_float()
+var array<float> h2C = array.new_float()
+hO.unshift(open)
+hC.unshift(close)
+hH.unshift(high)
+hL.unshift(low)
+h1O.unshift(b1O)
+h1C.unshift(b1C)
+h2O.unshift(b2O)
+h2C.unshift(b2C)
+if hO.size() > 1000
+    hO.pop()
+    hC.pop()
+    hH.pop()
+    hL.pop()
+    h1O.pop()
+    h1C.pop()
+    h2O.pop()
+    h2C.pop()
+
+// open of the last candle of the move into the SMT extreme (CISD level); fallback = the extreme candle's other end
+f_cisd(int d, int off0) =>
+    float lvl = na
+    int n = hO.size()
+    if off0 >= 0 and off0 < n
+        int k = off0
+        bool started = false
+        int lim = math.min(off0 + 30, n - 1)
+        while k <= lim
+            bool withMove = d < 0 ? hC.get(k) > hO.get(k) : hC.get(k) < hO.get(k)
+            if withMove
+                lvl := hO.get(k)
+                started := true
+            else if started
+                break
+            k += 1
+        if na(lvl)
+            lvl := d < 0 ? hL.get(off0) : hH.get(off0)
+    else
+        lvl := d < 0 ? low : high
+    lvl
+
+// PSP: at the extreme candle gold and B closed in opposite colours
+f_psp(int off) =>
+    bool r = false
+    if off >= 0 and off < hO.size()
+        bool upA = hC.get(off) > hO.get(off)
+        float c1 = h1C.get(off)
+        float o1 = h1O.get(off)
+        float c2 = h2C.get(off)
+        float o2 = h2O.get(off)
+        bool p1 = useB1 and not na(c1) and not na(o1) and (c1 > o1) != upA
+        bool p2 = useB2 and not na(c2) and not na(o2) and (c2 > o2) != upA
+        r := p1 or p2
+    r
+
+// divergence between gold and one B: [bear divergence, bear signal, bear B-led, bull divergence, bull signal, bull B-led]
+f_div(float bHi, float bLo, float pbHi, float pbLo, float bCl, bool aSwH, bool aSwL, float aCl, float paHi, float paLo) =>
+    bool ok   = not na(bHi) and not na(bLo) and not na(pbHi) and not na(pbLo)
+    bool bSwH = ok and bHi > pbHi
+    bool bSwL = ok and bLo < pbLo
+    bool dAr  = ok and aSwH and not bSwH
+    bool dBr  = ok and revIn and bSwH and not aSwH
+    bool sAr  = dAr and (not closeIn or aCl < paHi)
+    bool sBr  = dBr and (not closeIn or bCl < pbHi)
+    bool dAu  = ok and aSwL and not bSwL
+    bool dBu  = ok and revIn and bSwL and not aSwL
+    bool sAu  = dAu and (not closeIn or aCl > paLo)
+    bool sBu  = dBu and (not closeIn or bCl > pbLo)
+    [dAr or dBr, sAr or sBr, sBr and not sAr, dAu or dBu, sAu or sBu, sBu and not sAu]
+
+f_comb(bool x1, bool x2) => useB1 and useB2 ? (bothB ? x1 and x2 : x1 or x2) : useB1 ? x1 : x2
+
+f_qName(int i, int qi) => qi < 0 ? "-" : i == 2 ? (qi == 0 ? "Mon" : qi == 1 ? "Tue" : qi == 2 ? "Wed" : friJn ? "Thu-Fri" : "Thu") : i == 3 ? (qi == 0 ? "Asia" : qi == 1 ? "London" : qi == 2 ? "NY AM" : "NY PM") : "Q" + str.tostring(qi + 1)
+
+// one level, one closed candle: roll the quarters, update the current quarter, find / update / end SMTs
+f_level(Lv L) =>
+    L.fresh := false
+    [qi, ck, qk] = f_ids(L.idx, time)
+    [qn, ckn, qkn] = f_ids(L.idx, time_close)
+    L.lastBar := ckn != ck
+    if na(L.qk) or qk != L.qk
+        bool newCyc = na(L.ck) or ck != L.ck
+        if L.cv
+            L.pv    := true
+            L.pq    := L.q
+            L.pcHi  := L.cHi
+            L.pcLo  := L.cLo
+            L.pcHiT := L.cHiT
+            L.pcLoT := L.cLoT
+            L.paHi  := L.aHi
+            L.paLo  := L.aLo
+            L.pb1Hi := L.b1Hi
+            L.pb1Lo := L.b1Lo
+            L.pb2Hi := L.b2Hi
+            L.pb2Lo := L.b2Lo
+        if newCyc and not crossIn
+            L.pv := false
+        L.cv     := false
+        L.cT     := na
+        L.cHi    := na
+        L.cLo    := na
+        L.cHiT   := na
+        L.cLoT   := na
+        L.cHiB   := na
+        L.cLoB   := na
+        L.aHi    := na
+        L.aLo    := na
+        L.b1Hi   := na
+        L.b1Lo   := na
+        L.b2Hi   := na
+        L.b2Lo   := na
+        L.bearDn := false
+        L.bullDn := false
+        L.qBx    := na
+        L.phLn   := na
+        L.plLn   := na
+        if newCyc
+            L.tOpen := na
+            L.toLn  := na
+            L.toLb  := na
+        if qi >= 0 and L.dir != 0
+            L.age := L.age + 1
+            if L.age > expIn
+                L.dir := 0
+                L.st  := "expired"
+        if qi == 1 and na(L.tOpen)
+            L.tOpen := open
+            if L.on and f_showTo(L.idx)
+                L.toLn := line.new(time, open, time_close, open, xloc = xloc.bar_time, color = toCol, style = line.style_dashed, width = L.idx == tLv ? 2 : 1)
+                L.toLb := label.new(time_close, open, L.tag + " TO", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = toCol, size = size.tiny)
+        L.q  := qi
+        L.ck := ck
+        L.qk := qk
+        if qi >= 0 and L.on and L.idx == tLv and prevIn and L.pv
+            L.phLn := line.new(time, L.pcHi, time_close, L.pcHi, xloc = xloc.bar_time, color = color.new(bearCol, 40), style = line.style_dotted)
+            L.plLn := line.new(time, L.pcLo, time_close, L.pcLo, xloc = xloc.bar_time, color = color.new(bullCol, 40), style = line.style_dotted)
+    if qi >= 0
+        L.cv := true
+        if na(L.cT)
+            L.cT := time
+        if na(L.cHi) or high > L.cHi
+            L.cHi  := high
+            L.cHiT := time
+            L.cHiB := bar_index
+        if na(L.cLo) or low < L.cLo
+            L.cLo  := low
+            L.cLoT := time
+            L.cLoB := bar_index
+        if not na(aH) and not na(aL)
+            L.aHi := na(L.aHi) ? aH : math.max(L.aHi, aH)
+            L.aLo := na(L.aLo) ? aL : math.min(L.aLo, aL)
+        if not na(b1H) and not na(b1L)
+            L.b1Hi := na(L.b1Hi) ? b1H : math.max(L.b1Hi, b1H)
+            L.b1Lo := na(L.b1Lo) ? b1L : math.min(L.b1Lo, b1L)
+        if not na(b2H) and not na(b2L)
+            L.b2Hi := na(L.b2Hi) ? b2H : math.max(L.b2Hi, b2H)
+            L.b2Lo := na(L.b2Lo) ? b2L : math.min(L.b2Lo, b2L)
+        // drawings of the running quarter
+        if L.on and f_showBox(L.idx)
+            if na(L.qBx)
+                color bc = L.q % 2 == 0 ? color.new(color.gray, 92) : color.new(color.blue, 93)
+                L.qBx := box.new(L.cT, L.cHi, time_close, L.cLo, xloc = xloc.bar_time, border_color = color.new(color.gray, 70), bgcolor = bc, text = L.tag + " " + f_qName(L.idx, L.q), text_size = size.tiny, text_color = color.new(color.gray, 20), text_halign = text.align_left, text_valign = text.align_top)
+            else
+                box.set_right(L.qBx, time_close)
+                box.set_top(L.qBx, L.cHi)
+                box.set_bottom(L.qBx, L.cLo)
+        if not na(L.phLn)
+            line.set_x2(L.phLn, time_close)
+            line.set_x2(L.plLn, time_close)
+    if not na(L.toLn)
+        line.set_x2(L.toLn, time_close)
+        label.set_x(L.toLb, time_close)
+    // SMT
+    if L.on and qi >= 0 and L.pv and L.cv
+        bool aOk  = not na(L.paHi) and not na(L.aHi) and not na(L.paLo) and not na(L.aLo)
+        bool aSwH = aOk and L.aHi > L.paHi
+        bool aSwL = aOk and L.aLo < L.paLo
+        [dR1, sR1, kR1, dU1, sU1, kU1] = f_div(L.b1Hi, L.b1Lo, L.pb1Hi, L.pb1Lo, b1C, aSwH, aSwL, aC, L.paHi, L.paLo)
+        [dR2, sR2, kR2, dU2, sU2, kU2] = f_div(L.b2Hi, L.b2Lo, L.pb2Hi, L.pb2Lo, b2C, aSwH, aSwL, aC, L.paHi, L.paLo)
+        bool divR = f_comb(dR1, dR2)
+        bool sigR = f_comb(sR1, sR2)
+        bool divU = f_comb(dU1, dU2)
+        bool sigU = f_comb(sU1, sU2)
+        // an SMT formed in this quarter: B caught up -> cancelled; a further extreme while still diverging -> moved
+        if L.dir != 0 and L.sQk == L.qk
+            bool still = L.dir < 0 ? divR : divU
+            if not still
+                L.dir := 0
+                L.st  := "cancelled"
+                if not na(L.sLn)
+                    line.set_style(L.sLn, line.style_dotted)
+                    line.set_color(L.sLn, color.new(color.gray, 30))
+                    label.set_textcolor(L.sLb, color.new(color.gray, 30))
+            else
+                float nx = L.dir < 0 ? L.cHi : L.cLo
+                if (L.dir < 0 and nx > L.ext) or (L.dir > 0 and nx < L.ext)
+                    L.ext  := nx
+                    L.extT := L.dir < 0 ? L.cHiT : L.cLoT
+                    L.extB := L.dir < 0 ? L.cHiB : L.cLoB
+                    L.cisd := f_cisd(L.dir, bar_index - L.extB)
+                    L.psp  := f_psp(bar_index - L.extB)
+                    if not na(L.sLn)
+                        line.set_xy2(L.sLn, L.extT, L.ext)
+                        label.set_xy(L.sLb, L.extT, L.ext)
+        int nd = sigR and not sigU and not L.bearDn ? -1 : sigU and not sigR and not L.bullDn ? 1 : 0
+        if nd != 0
+            L.sid    := L.sid + 1
+            L.dir    := nd
+            L.lastDir := nd
+            L.sQk    := L.qk
+            L.sQ     := L.q
+            L.lastQ  := L.q
+            L.age    := 0
+            L.st     := "active"
+            L.fresh  := true
+            L.bLed   := nd < 0 ? (useB1 and kR1) or (useB2 and kR2) : (useB1 and kU1) or (useB2 and kU2)
+            L.ext    := nd < 0 ? L.cHi : L.cLo
+            L.extT   := nd < 0 ? L.cHiT : L.cLoT
+            L.extB   := nd < 0 ? L.cHiB : L.cLoB
+            L.cisd   := f_cisd(nd, bar_index - L.extB)
+            L.psp    := f_psp(bar_index - L.extB)
+            if nd < 0
+                L.bearDn := true
+            else
+                L.bullDn := true
+            if f_showSmt(L.idx)
+                color sc = nd < 0 ? bearCol : bullCol
+                float p0 = nd < 0 ? L.pcHi : L.pcLo
+                int   t0 = nd < 0 ? L.pcHiT : L.pcLoT
+                L.sLn := line.new(t0, p0, L.extT, L.ext, xloc = xloc.bar_time, color = sc, width = f_lw(L.idx), style = L.idx == tLv ? line.style_solid : line.style_dashed)
+                string tx = L.tag + " " + f_qName(L.idx, L.q) + (nd < 0 ? " ▼" : " ▲") + (L.bLed ? " B" : "") + (pspShIn and L.psp ? " PSP" : "")
+                string tt = L.name + ": " + (nd < 0 ? "bearish" : "bullish") + " sequential SMT, " + f_qName(L.idx, L.q) + " vs " + f_qName(L.idx, L.pq) + ". " + (L.bLed ? "B broke the level, gold did not." : "Gold broke the level, B did not.") + (L.psp ? " PSP at the extreme." : "")
+                L.sLb := label.new(L.extT, L.ext, tx, xloc = xloc.bar_time, style = nd < 0 ? label.style_label_down : label.style_label_up, color = color.new(sc, 15), textcolor = color.white, size = size.tiny, tooltip = tt)
+            alert(syminfo.ticker + " " + L.name + ": " + (nd < 0 ? "bearish" : "bullish") + " sequential SMT in " + f_qName(L.idx, L.q) + " at " + str.tostring(L.ext, format.mintick), alert.freq_once_per_bar_close)
+    // an active SMT ends when price closes beyond its extreme
+    if L.dir != 0 and not L.fresh and ((L.dir < 0 and close > L.ext) or (L.dir > 0 and close < L.ext))
+        L.dir := 0
+        L.st  := "broken"
+
+// bias for a trade in direction d: [ok, reason]
+f_bias(int d) =>
+    bool ok = true
+    string why = "bias off"
+    if biasMdIn != BM_OFF and bLv >= 0
+        int found = 0
+        bool agree = true
+        for i = 0 to tLv - 1
+            Lv B = lvs.get(i)
+            bool use = biasMdIn == BM_ALL ? true : i == bLv
+            if use and B.on and B.dir != 0
+                found += 1
+                if B.dir != d
+                    agree := false
+        if found > 0
+            ok  := agree
+            why := agree ? "bias agrees" : "bias conflict"
+        else if noBiasIn == NB_TAKE
+            ok  := true
+            why := "no bias SMT (taken)"
+        else if noBiasIn == NB_SKIP
+            ok  := false
+            why := "no bias SMT"
+        else
+            Lv B2 = lvs.get(bLv)
+            bool hasTo = B2.on and not na(B2.tOpen)
+            ok  := hasTo and (d > 0 ? close < B2.tOpen : close > B2.tOpen)
+            why := not hasTo ? "no bias True Open" : ok ? "bias True Open agrees" : "against bias True Open"
+    [ok, why]
+
+// ── trade state (engine) ──
+var int    trDir  = 0
+var float  trE    = na
+var float  trS    = na
+var float  trRk   = na
+var float  trT1   = na
+var float  trT2   = na
+var float  trT3   = na
+var bool   lg1    = false
+var bool   lg2    = false
+var bool   lg3    = false
+var float  trR    = 0.0
+var int    trBar  = na
+var int    trCk   = na
+var int    trDk   = na
+var string trTag  = ""
+var int    nSig   = 0
+var int    nTr    = 0
+var int    nWin   = 0
+var float  netR   = 0.0
+var float  gWin   = 0.0
+var float  gLoss  = 0.0
+var float  peakR  = 0.0
+var float  maxDd  = 0.0
+var int    skBias = 0
+var int    skTo   = 0
+var int    skTime = 0
+var int    skRisk = 0
+var int    skOth  = 0
+var int    pSid   = 0
+var int    pDir   = 0
+var int    pBar   = na
+var int    lastTQk = na
+var int    dayKey  = na
+var int    dayCnt  = 0
+var line   lnE    = na
+var line   lnS    = na
+var line   lnT1   = na
+var line   lnT2   = na
+var line   lnT3   = na
+var string lastWhy = ""
+bool  evEnter = false
+bool  evExit  = false
+bool  evBe    = false
+string exWhy  = ""
+
+float pc1 = math.min(100.0, p1In) / 100.0
+float pc2 = math.min(1.0 - pc1, p2In / 100.0)
+float pc3 = math.max(0.0, 1.0 - pc1 - pc2)
+
+int tsNow = time + 21600000
+int dwNow = dayofweek(tsNow, TZ)
+int dqNow = math.floor(hour(tsNow, TZ) / 6.0)
+int dkNow = year(tsNow, TZ) * 10000 + month(tsNow, TZ) * 100 + dayofmonth(tsNow, TZ)
+[dq2, dck2, dqk2] = f_ids(3, time_close)
+bool dayLast = dck2 != dkNow
+
+if barstate.isconfirmed and lvs.size() == 6
+    for i = 0 to 5
+        Lv Lx = lvs.get(i)
+        Lx.on := f_avail(i)
+        f_level(Lx)
+    Lv T = lvs.get(tLv)
+    if na(dayKey) or dkNow != dayKey
+        dayKey := dkNow
+        dayCnt := 0
+
+    // ── manage the open trade (from the candle after the entry) ──
+    if trDir != 0 and bar_index > trBar
+        bool hitS = trDir < 0 ? high >= trS : low <= trS
+        if hitS
+            float rem = (lg1 ? pc1 : 0.0) + (lg2 ? pc2 : 0.0) + (lg3 ? pc3 : 0.0)
+            trR += rem * (trDir < 0 ? trE - trS : trS - trE) / trRk
+            lg1 := false
+            lg2 := false
+            lg3 := false
+            evExit := true
+            exWhy := math.abs(trS - trE) < syminfo.mintick * 0.5 ? "BE" : "SL"
+        else
+            bool beNow = false
+            if lg1 and pc1 > 0 and (trDir < 0 ? low <= trT1 : high >= trT1)
+                trR += pc1 * math.abs(trT1 - trE) / trRk
+                lg1 := false
+                beNow := beIn == BE_TP1
+            if lg2 and pc2 > 0 and (trDir < 0 ? low <= trT2 : high >= trT2)
+                trR += pc2 * math.abs(trT2 - trE) / trRk
+                lg2 := false
+                beNow := beNow or beIn == BE_TP1 or beIn == BE_TP2
+            if lg3 and pc3 > 0 and (trDir < 0 ? low <= trT3 : high >= trT3)
+                trR += pc3 * math.abs(trT3 - trE) / trRk
+                lg3 := false
+                beNow := beNow or beIn != BE_OFF
+            if not lg1 and not lg2 and not lg3
+                evExit := true
+                exWhy := "TP"
+            else
+                if beNow and trS != trE
+                    trS  := trE
+                    evBe := true
+                    if trShIn and not na(lnS)
+                        line.set_y1(lnS, trE)
+                        line.set_y2(lnS, trE)
+                bool tEnd = (txIn == TX_CYC and (T.lastBar or T.ck != trCk)) or (txIn == TX_DAY and (dayLast or dkNow != trDk))
+                if tEnd
+                    float rem2 = (lg1 ? pc1 : 0.0) + (lg2 ? pc2 : 0.0) + (lg3 ? pc3 : 0.0)
+                    trR += rem2 * (trDir < 0 ? trE - close : close - trE) / trRk
+                    lg1 := false
+                    lg2 := false
+                    lg3 := false
+                    evExit := true
+                    exWhy := "Time"
+        if evExit
+            nTr  += 1
+            nWin += trR > 0 ? 1 : 0
+            netR += trR
+            gWin += trR > 0 ? trR : 0.0
+            gLoss += trR < 0 ? -trR : 0.0
+            peakR := math.max(peakR, netR)
+            maxDd := math.max(maxDd, peakR - netR)
+            if trShIn
+                for ln in array.from(lnE, lnS, lnT1, lnT2, lnT3)
+                    if not na(ln)
+                        line.set_x2(ln, time_close)
+                label.new(time, trDir < 0 ? low : high, exWhy + " " + (trR >= 0 ? "+" : "") + str.tostring(trR, "#.##") + "R", xloc = xloc.bar_time, style = trDir < 0 ? label.style_label_up : label.style_label_down, color = color.new(trR > 0 ? bullCol : trR < 0 ? bearCol : color.gray, 30), textcolor = color.white, size = size.tiny)
+            alert(syminfo.ticker + " QT-SMT exit " + exWhy + " " + str.tostring(trR, "#.##") + "R", alert.freq_once_per_bar_close)
+            trDir := 0
+        else if trShIn
+            for ln in array.from(lnE, lnS, lnT1, lnT2, lnT3)
+                if not na(ln)
+                    line.set_x2(ln, time_close)
+
+    // ── new trade-level SMT -> pending setup ──
+    if T.on and T.fresh
+        nSig += 1
+        pSid := T.sid
+        pDir := T.dir
+        pBar := bar_index
+    bool pendOk = pDir != 0 and T.dir == pDir and T.sid == pSid and bar_index - pBar <= waitIn
+    if pDir != 0 and not pendOk
+        pDir := 0
+        skOth += 1
+        lastWhy := "SMT ended before the CISD"
+    bool trig = pendOk and (entryIn == EN_SMT ? T.fresh : (pDir < 0 ? close < T.cisd : close > T.cisd))
+    if trig
+        int d = pDir
+        pDir := 0
+        bool dayOk = (dwNow == dayofweek.monday and dMonIn) or (dwNow == dayofweek.tuesday and dTueIn) or (dwNow == dayofweek.wednesday and dWedIn) or (dwNow == dayofweek.thursday and dThuIn) or (dwNow == dayofweek.friday and dFriIn)
+        bool sesOk = (dqNow == 0 and sAsIn) or (dqNow == 1 and sLoIn) or (dqNow == 2 and sAmIn) or (dqNow == 3 and sPmIn)
+        bool qOk   = (T.sQ == 0 and eq1In) or (T.sQ == 1 and eq2In) or (T.sQ == 2 and eq3In) or (T.sQ == 3 and eq4In)
+        bool endOk = not ((txIn == TX_CYC and T.lastBar) or (txIn == TX_DAY and dayLast))
+        bool toOk  = not toFltIn or (not na(T.tOpen) and (d < 0 ? T.ext > T.tOpen : T.ext < T.tOpen))
+        [bOk, bWhy] = f_bias(d)
+        float e   = close
+        float stp = d < 0 ? T.ext + bufIn * atr : T.ext - bufIn * atr
+        float rk  = d < 0 ? stp - e : e - stp
+        bool rkOk = rk > 0 and atr > 0 and (maxStpIn <= 0 or rk <= maxStpIn * atr)
+        // targets
+        array<float> tg = array.new_float()
+        if rkOk
+            if tpModeIn == TP_Q
+                Lv Bq = lvs.get(math.max(0, bLv))
+                array<float> cand = array.from(T.tOpen, d < 0 ? T.pcLo : T.pcHi, bLv >= 0 and Bq.on ? Bq.tOpen : na, bLv >= 0 and Bq.on ? (d < 0 ? Bq.pcLo : Bq.pcHi) : na)
+                array<float> dist = array.new_float()
+                for c in cand
+                    if not na(c)
+                        float dd = d < 0 ? e - c : c - e
+                        if dd > 0.05 * rk
+                            dist.push(dd)
+                dist.sort(order.ascending)
+                float lastD = 0.0
+                for dd in dist
+                    if tg.size() < 3 and dd - lastD >= 0.25 * rk
+                        tg.push(dd)
+                        lastD := dd
+            for rr in array.from(r1In, r2In, r3In)
+                float dd = rr * rk
+                if tg.size() < 3 and (tg.size() == 0 or dd - tg.get(tg.size() - 1) >= 0.25 * rk)
+                    tg.push(dd)
+            while tg.size() < 3
+                tg.push(tg.size() == 0 ? rk : tg.get(tg.size() - 1) + rk)
+        bool rrOk = rkOk and (minRrIn <= 0 or tg.get(0) / rk >= minRrIn)
+        bool pspOk = not pspIn or T.psp
+        bool capOk = dayCnt < maxDIn and (not oneQIn or na(lastTQk) or lastTQk != T.sQk)
+        if trDir != 0
+            skOth += 1
+            lastWhy := "already in a trade"
+        else if not (dayOk and sesOk and qOk and endOk)
+            skTime += 1
+            lastWhy := not dayOk ? "day off" : not sesOk ? "session off" : not qOk ? "quarter off" : "last candle before the time exit"
+        else if not toOk
+            skTo += 1
+            lastWhy := "wrong side of the True Open"
+        else if not bOk
+            skBias += 1
+            lastWhy := bWhy
+        else if not rrOk
+            skRisk += 1
+            lastWhy := not rkOk ? "stop too wide" : "reward:risk too small"
+        else if not pspOk or not capOk
+            skOth += 1
+            lastWhy := not pspOk ? "no PSP" : "trade limit"
+        else
+            trDir := d
+            trE   := e
+            trS   := stp
+            trRk  := rk
+            trT1  := d < 0 ? e - tg.get(0) : e + tg.get(0)
+            trT2  := d < 0 ? e - tg.get(1) : e + tg.get(1)
+            trT3  := d < 0 ? e - tg.get(2) : e + tg.get(2)
+            lg1   := pc1 > 0
+            lg2   := pc2 > 0
+            lg3   := pc3 > 0
+            trR   := 0.0
+            trBar := bar_index
+            trCk  := T.ck
+            trDk  := dkNow
+            trTag := T.tag + " " + f_qName(tLv, T.sQ) + (d < 0 ? " SELL" : " BUY")
+            lastTQk := T.sQk
+            dayCnt += 1
+            evEnter := true
+            lastWhy := "entered (" + bWhy + ")"
+            if trShIn
+                lnE  := line.new(time, e, time_close, e, xloc = xloc.bar_time, color = color.gray, width = 1)
+                lnS  := line.new(time, stp, time_close, stp, xloc = xloc.bar_time, color = bearCol, width = 1)
+                lnT1 := lg1 ? line.new(time, trT1, time_close, trT1, xloc = xloc.bar_time, color = bullCol, style = line.style_dashed) : na
+                lnT2 := lg2 ? line.new(time, trT2, time_close, trT2, xloc = xloc.bar_time, color = bullCol, style = line.style_dashed) : na
+                lnT3 := lg3 ? line.new(time, trT3, time_close, trT3, xloc = xloc.bar_time, color = bullCol, style = line.style_dashed) : na
+                string ttx = trTag + "\nEntry " + str.tostring(e, format.mintick) + "  Stop " + str.tostring(stp, format.mintick) + "\nTP1 " + str.tostring(trT1, format.mintick) + " (" + str.tostring(tg.get(0) / rk, "#.##") + "R)  TP2 " + str.tostring(trT2, format.mintick) + "  TP3 " + str.tostring(trT3, format.mintick)
+                label.new(time, d < 0 ? high : low, trTag, xloc = xloc.bar_time, style = d < 0 ? label.style_label_down : label.style_label_up, color = d < 0 ? bearCol : bullCol, textcolor = color.white, size = size.small, tooltip = ttx)
+            alert(syminfo.ticker + " QT-SMT " + trTag + " entry " + str.tostring(e, format.mintick) + " stop " + str.tostring(stp, format.mintick) + " TP1 " + str.tostring(trT1, format.mintick), alert.freq_once_per_bar_close)
+
+// ═══ TABLE ═══════════════════════════════════════════════════════════════════════════════
+f_dirTx(int d) => d < 0 ? "▼ bear" : d > 0 ? "▲ bull" : "-"
+var table tb = na
+f_newTable() => table.new(tblPosIn == "Top Left" ? position.top_left : tblPosIn == "Bottom Right" ? position.bottom_right : tblPosIn == "Bottom Left" ? position.bottom_left : position.top_right, 5, 16, bgcolor = color.new(color.black, 20), border_color = color.new(color.gray, 60), border_width = 1, frame_color = color.new(color.gray, 40), frame_width = 1)
+if tblIn and lvs.size() == 6 and (barstate.islastconfirmedhistory or barstate.isrealtime)
+    if not na(tb)
+        table.delete(tb)
+    tb := f_newTable()
+    color hc = color.new(color.gray, 20)
+    color tc = color.white
+    table.cell(tb, 0, 0, "QT-SMT", text_color = tc, bgcolor = hc, text_size = size.small)
+    table.cell(tb, 1, 0, "Now", text_color = tc, bgcolor = hc, text_size = size.small)
+    table.cell(tb, 2, 0, "Last SMT", text_color = tc, bgcolor = hc, text_size = size.small)
+    table.cell(tb, 3, 0, "Active", text_color = tc, bgcolor = hc, text_size = size.small, tooltip = "The SMT that counts for the bias: active, or why it ended (broken = price closed beyond its extreme, cancelled = B caught up, expired = too old).")
+    table.cell(tb, 4, 0, "True Open", text_color = tc, bgcolor = hc, text_size = size.small)
+    for i = 0 to 5
+        Lv R = lvs.get(i)
+        int row = i + 1
+        color rc = i == tLv ? color.new(color.blue, 70) : i == bLv ? color.new(color.purple, 75) : na
+        string nm = R.tag + (i == tLv ? " (trade)" : i == bLv ? " (bias)" : "")
+        table.cell(tb, 0, row, nm, text_color = tc, bgcolor = rc, text_size = size.small, text_halign = text.align_left, tooltip = R.name)
+        if R.on
+            table.cell(tb, 1, row, f_qName(i, R.q), text_color = tc, bgcolor = rc, text_size = size.small)
+            table.cell(tb, 2, row, R.lastDir == 0 ? "-" : f_dirTx(R.lastDir) + " " + f_qName(i, R.lastQ), text_color = R.lastDir < 0 ? bearCol : R.lastDir > 0 ? bullCol : tc, bgcolor = rc, text_size = size.small)
+            table.cell(tb, 3, row, R.dir != 0 ? f_dirTx(R.dir) : R.st, text_color = R.dir < 0 ? bearCol : R.dir > 0 ? bullCol : color.gray, bgcolor = rc, text_size = size.small)
+            table.cell(tb, 4, row, na(R.tOpen) ? "-" : str.tostring(R.tOpen, format.mintick), text_color = toCol, bgcolor = rc, text_size = size.small)
+        else
+            table.cell(tb, 1, row, "needs a smaller chart TF", text_color = color.gray, bgcolor = rc, text_size = size.small)
+            table.merge_cells(tb, 1, row, 4, row)
+    Lv TT = lvs.get(tLv)
+    string trSt = trDir == 0 ? "flat" : trTag + " @ " + str.tostring(trE, format.mintick) + "  SL " + str.tostring(trS, format.mintick)
+    table.cell(tb, 0, 7, "Trade", text_color = tc, bgcolor = hc, text_size = size.small)
+    table.cell(tb, 1, 7, TT.on ? trSt : "trade level not available on this timeframe", text_color = TT.on ? tc : bearCol, bgcolor = hc, text_size = size.small)
+    table.merge_cells(tb, 1, 7, 4, 7)
+    table.cell(tb, 0, 8, "Last signal", text_color = tc, text_size = size.small)
+    table.cell(tb, 1, 8, lastWhy == "" ? "-" : lastWhy, text_color = tc, text_size = size.small)
+    table.merge_cells(tb, 1, 8, 4, 8)
+    table.cell(tb, 0, 9, "SMT signals", text_color = tc, text_size = size.small)
+    table.cell(tb, 1, 9, str.tostring(nSig), text_color = tc, text_size = size.small)
+    table.cell(tb, 2, 9, "Trades", text_color = tc, text_size = size.small)
+    table.cell(tb, 3, 9, str.tostring(nTr), text_color = tc, text_size = size.small)
+    table.cell(tb, 4, 9, nTr > 0 ? str.tostring(100.0 * nWin / nTr, "#.#") + "% win" : "-", text_color = tc, text_size = size.small)
+    table.cell(tb, 0, 10, "Net R", text_color = tc, text_size = size.small)
+    table.cell(tb, 1, 10, str.tostring(netR, "#.##"), text_color = netR >= 0 ? bullCol : bearCol, text_size = size.small)
+    table.cell(tb, 2, 10, "PF", text_color = tc, text_size = size.small)
+    table.cell(tb, 3, 10, gLoss > 0 ? str.tostring(gWin / gLoss, "#.##") : gWin > 0 ? "∞" : "-", text_color = tc, text_size = size.small)
+    table.cell(tb, 4, 10, "Max DD " + str.tostring(maxDd, "#.##") + "R", text_color = tc, text_size = size.small)
+    table.cell(tb, 0, 11, "Skipped", text_color = tc, text_size = size.small, tooltip = "Trade-level SMTs that were not traded, by reason.")
+    table.cell(tb, 1, 11, "bias " + str.tostring(skBias), text_color = tc, text_size = size.small)
+    table.cell(tb, 2, 11, "True Open " + str.tostring(skTo), text_color = tc, text_size = size.small)
+    table.cell(tb, 3, 11, "time " + str.tostring(skTime), text_color = tc, text_size = size.small, tooltip = "Day, session or entry-quarter filter.")
+    table.cell(tb, 4, 11, "risk " + str.tostring(skRisk) + " · other " + str.tostring(skOth), text_color = tc, text_size = size.small, tooltip = "risk: stop too wide or reward:risk too small. other: no CISD in time, already in a trade, PSP or trade limits.")
+    string bTx = useB1 and useB2 ? (bothB ? "silver AND DXY" : "silver OR DXY") : useB1 ? "silver" : "DXY (inverted)"
+    table.cell(tb, 0, 12, "Asset B", text_color = tc, text_size = size.small)
+    table.cell(tb, 1, 12, bTx + (na(b1C) and useB1 ? "  (no silver data on this candle)" : "") + (na(x2C) and useB2 ? "  (no DXY data on this candle)" : ""), text_color = tc, text_size = size.small)
+    table.merge_cells(tb, 1, 12, 4, 12)
+

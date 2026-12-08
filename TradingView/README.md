@@ -9,6 +9,8 @@
 | [`Fractal_Breakout_Grid.pine`](Fractal_Breakout_Grid.pine) | **Fractal Breakout Grid** (v3.1): 12 long breakout strategies on swing highs (your 9 + an M5, an M15 and an M1 one), each on its own timeframe, all at once or one by one, with a results table, money management (position size in $ risk, lots or % of equity; 28 loss recovery rules, profit ladder, hard cap, next trade's lots) and optional filters / exits. See below. |
 | [`Fractal_Breakout_Grid_Strategy.pine`](Fractal_Breakout_Grid_Strategy.pine) | The same as a **strategy** for TradingView's Strategy Tester: the same rules and money, executed with TradingView orders (see v3 below). |
 | [`../MetaTrader5/FractalBreakoutGridEA.mq5`](../MetaTrader5/FractalBreakoutGridEA.mq5) | The Fractal Breakout Grid as a **MetaTrader 5 EA**: the same 12 strategies, rules and money, with the stops moved on every tick (see below). |
+| [`Quarterly_Theory_SMT.pine`](Quarterly_Theory_SMT.pine) | **Quarterly Theory SMT** (indicator): quarters at 6 levels in New York time, True Opens and sequential SMT between gold and silver / the dollar index, with signals, trades in R and a table. See below. |
+| [`Quarterly_Theory_SMT_Strategy.pine`](Quarterly_Theory_SMT_Strategy.pine) | The same engine as a **strategy** for the Strategy Tester (identical signals and trades), with position sizing. |
 
 ## Install
 
@@ -33,6 +35,62 @@ text, so it fits whatever font the Mac uses.
 4. Run the EA on one computer only. Two computers on the same account with the same magic number cannot see each other, so the copy
    check cannot stop that. The **Broker server clock = Auto** setting uses the computer's clock, so keep the date, time and time zone set
    automatically.
+
+## Quarterly Theory SMT (indicator and strategy)
+
+Files: [`Quarterly_Theory_SMT.pine`](Quarterly_Theory_SMT.pine) (indicator) and
+[`Quarterly_Theory_SMT_Strategy.pine`](Quarterly_Theory_SMT_Strategy.pine) (strategy). Both run the same engine, so they show the same SMTs,
+signals and trades. Put either one on a gold chart; M5 is the best fit for the default trade level.
+
+**Quarters (New York time, summer time handled).** The trading day starts at 18:00 New York. Each cycle splits into 4 quarters, Q1 to Q4.
+
+| Level | Quarters | True Open (start of Q2) | Needs a chart of |
+|---|---|---|---|
+| Year | Jan-Mar, Apr-Jun, Jul-Sep, Oct-Dec | 1 April | 1 day or less |
+| Month | days 1-7, 8-14, 15-21, 22-end | day 8 | 1 day or less |
+| Week | Mon, Tue, Wed, Thu (Friday skipped, or joined to Thursday) | Tuesday (Mon 18:00 NY) | 1 day or less |
+| Day | Asia 18-00, London 00-06, NY AM 06-12, NY PM 12-18 | 00:00 NY | 3 hours or less |
+| Session | each 6-hour quarter in 4 x 90 minutes | e.g. 07:30 NY in NY AM | 45 minutes or less |
+| 90 minutes | 4 x 22.5 minutes | 22.5 minutes after the start | 10 minutes or less |
+
+**Sequential SMT.** Each quarter is compared with the quarter before it, on every level at once, so a 15-minute chart also tracks the
+Day and Week SMTs.
+- **Bearish:** gold takes the previous quarter's high and B does not. Optionally the B-led version also counts: B takes the high and
+  gold does not.
+- **Bullish:** the same at the lows.
+- **Asset B:** silver (moves with gold), the dollar index turned upside down (moves against gold), both (AND), or either (OR). Asset A is
+  the chart, or another gold symbol.
+- **Confirmation:** by default the SMT needs a close back inside the previous quarter.
+- **An SMT ends** when price closes beyond its extreme, when B catches up in the same quarter, when a newer SMT replaces it on the same
+  level, or after N more quarters.
+- **On the chart:** each SMT is labelled with its level and quarter, for example `D London ▼` or `S Q2 ▲ B PSP`.
+- **PSP:** gold and B closed in opposite colours at the extreme candle.
+
+**Trade (defaults).**
+1. An SMT forms on the **trade level** (Session = 90-minute quarters) in **Q2 or Q3**.
+2. The SMT high is above the cycle's True Open for a sell, or the SMT low is below it for a buy.
+3. The **bias** agrees. The bias is the active SMT one level up (the Day level). If that level has no active SMT, the bias comes from
+   price against its True Open. Other choices: all higher levels must agree, or no bias.
+4. **Entry** on the CISD: a close through the open of the last move into the SMT extreme, within 12 candles. Alternatively, at the close
+   of the SMT candle.
+5. **Stop** beyond the SMT extreme + 0.1 ATR. A stop wider than 4 ATR is skipped.
+6. **Targets** are the levels in profit, nearest first: the True Open, the far end of the previous quarter, the bias level's True Open
+   and the far end of its previous quarter. Missing targets are filled with 1R, 2R and 3R; you can also choose fixed R targets.
+   - The trade needs at least 1R to TP1.
+   - 50% closes at TP1, 25% at TP2 and the rest at TP3. The stop moves to entry after TP1.
+7. **Exit** at the end of the trade level's cycle (the 6-hour session).
+8. **Filters:** Monday to Thursday, the London, NY AM and NY PM sessions, one trade per quarter, at most 3 a day.
+
+**The table** shows, for each level:
+- the quarter it is in now;
+- its last SMT and whether that SMT still counts;
+- its True Open.
+
+It also shows the open trade, why the last signal was or wasn't taken, the trades (win %, net R, profit factor, max drawdown in R) and the
+skipped signals by reason. In the strategy, size the trades by $ risk (default $50), lots or % of equity. Set
+Properties -> Commission to 0.115 per contract for gold ($7 per lot + 0.16 spread).
+
+**Alerts.** Create one alert with "Any alert() function call". It fires on new SMTs, entries and exits, at the candle close.
 
 ## Fractal Breakout Grid (indicator)
 
