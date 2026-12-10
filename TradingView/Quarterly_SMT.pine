@@ -158,7 +158,6 @@ var array<string> NMS   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H",
 // 4 = week of the month / month, 5 = 3 months / year
 f_sch(int sl) => sl <= 1 ? 0 : sl <= 4 ? 1 : sl == 7 ? 3 : sl <= 8 ? 2 : sl == 9 ? 4 : 5
 // candles calculated before the chart's first candle (two cycles and a margin)
-f_lb(int sl) => sl == 0 ? 300 : sl == 1 ? 150 : sl == 2 ? 250 : sl == 3 ? 100 : sl == 4 ? 60 : sl == 5 ? 100 : sl == 6 ? 60 : sl == 7 ? 100 : sl == 8 ? 40 : sl == 9 ? 80 : sl == 10 ? 160 : 60
 
 // ═══ TYPES ═══════════════════════════════════════════════════════════════════════════════
 // a possible SMT start, waiting for the first candle that takes it out
@@ -675,8 +674,10 @@ f_take(int sl, int dir, int cnt, int sT, int sTC, float sP, int eT, int eTC, flo
 
 // one timeframe slot: run its engine on its own candles (enough of them to cover 100,000 chart candles), then draw what
 // is new (nothing on a DXY chart)
-f_slot(simple int sl, simple string tfS, simple int sec, simple bool sh) =>
-    int need = sh ? math.min(100000, math.ceil(100000.0 * chSec / sec) + f_lb(sl)) : 1
+f_slot(simple int sl, simple string tfS, simple int sec, simple int lkb, simple bool sh) =>
+    float rq   = 100000.0 * chSec / sec
+    int   n0   = int(math.ceil(rq)) + lkb
+    int   need = sh ? (n0 > 100000 ? 100000 : n0) : 1
     [c1, t1, d1, p1, t2, d2, p2, r1, k1, c3, t3, d3, p3, t4, d4, p4, r3, k3, bs] = request.security(symA, sh ? tfS : timeframe.period, f_tf(sl, tfS, sec, sh), lookahead = barmerge.lookahead_on, calc_bars_count = need)
     if sh and not onDxy
         f_take(sl, 0, c1, t1, d1, p1, t2, d2, p2, r1, k1)
@@ -696,18 +697,18 @@ if array.size(cT) > 90000
     array.shift(cL)
 
 // highest timeframe first, so a lower SMT on the same swings can see the higher one
-f_slot(11, "M", 2628003, sh11)
-f_slot(10, "W", 604800, sh10)
-f_slot(9, "D", 86400, sh9)
-f_slot(8, "360", 21600, sh8)
-f_slot(7, "240", 14400, sh7)
-f_slot(6, "120", 7200, sh6)
-f_slot(5, "60", 3600, sh5)
-f_slot(4, "30", 1800, sh4)
-f_slot(3, "15", 900, sh3)
-f_slot(2, "5", 300, sh2)
-f_slot(1, "3", 180, sh1)
-f_slot(0, "1", 60, sh0)
+f_slot(11, "M", 2628003, 60, sh11)
+f_slot(10, "W", 604800, 160, sh10)
+f_slot(9, "D", 86400, 80, sh9)
+f_slot(8, "360", 21600, 40, sh8)
+f_slot(7, "240", 14400, 100, sh7)
+f_slot(6, "120", 7200, 60, sh6)
+f_slot(5, "60", 3600, 100, sh5)
+f_slot(4, "30", 1800, 60, sh4)
+f_slot(3, "15", 900, 100, sh3)
+f_slot(2, "5", 300, 250, sh2)
+f_slot(1, "3", 180, 150, sh1)
+f_slot(0, "1", 60, 300, sh0)
 
 // an SMT stops being active when price goes beyond its end high (bearish) or end low (bullish)
 for ki = 0 to 23
