@@ -120,35 +120,53 @@ bool   friJn   = friIn == F_JOIN
 color  fadeCol = color.new(htfCol, 45)
 tblPos = tblPosIn == "Top Left" ? position.top_left : tblPosIn == "Bottom Right" ? position.bottom_right : tblPosIn == "Bottom Left" ? position.bottom_left : position.top_right
 
-// which market this chart is, and the one it is compared with
-f_tk(string s) =>
-    int p = str.pos(s, ":")
+// which market this chart is, and the one it is compared with. These values never change while the script runs
+// ("simple" values). They are declared without a type keyword, so they keep that qualifier; the symbols are passed to
+// request.security.
+f_tk(s) =>
+    p = str.pos(s, ":")
     str.upper(na(p) ? s : str.substring(s, p + 1))
-string chTk  = str.upper(syminfo.ticker)
-bool   onDxy = chTk == f_tk(dxyIn) or str.contains(chTk, "DXY") or str.contains(chTk, "USDX") or chTk == "DX1!"
-bool   onSil = not onDxy and (chTk == f_tk(silvIn) or str.contains(chTk, "XAG") or str.contains(chTk, "SILVER") or (str.startswith(chTk, "SI") and str.contains(chTk, "!")))
-string symB  = onSil ? goldIn : cmpIn == C_DXY ? dxyIn : silvIn
-bool   invB  = not onSil and cmpIn == C_DXY
-string nmB   = onSil ? "Gold" : invB ? "DXY" : "Silver"
-string symA  = ticker.standard(syminfo.tickerid)
+chTk  = str.upper(syminfo.ticker)
+onDxy = chTk == f_tk(dxyIn) or str.contains(chTk, "DXY") or str.contains(chTk, "USDX") or chTk == "DX1!"
+onSil = not onDxy and (chTk == f_tk(silvIn) or str.contains(chTk, "XAG") or str.contains(chTk, "SILVER") or (str.startswith(chTk, "SI") and str.contains(chTk, "!")))
+symB  = onSil ? goldIn : cmpIn == C_DXY ? dxyIn : silvIn
+invB  = not onSil and cmpIn == C_DXY
+nmB   = onSil ? "Gold" : invB ? "DXY" : "Silver"
+symA  = ticker.standard(syminfo.tickerid)
 
 // timeframe slots 0-11: 1m 3m 5m 15m 30m 1H 2H 4H 6H D W M, with their length in seconds (a month = 2628003 s, as in
-// timeframe.in_seconds). Shown = ticked and not below the chart's timeframe. The chart's length comes from
-// timeframe.multiplier and the timeframe.is* flags, so it and everything built from it stay simple values.
-int chSec = timeframe.isseconds ? timeframe.multiplier : timeframe.isminutes ? timeframe.multiplier * 60 : timeframe.isdaily ? timeframe.multiplier * 86400 : timeframe.isweekly ? timeframe.multiplier * 604800 : timeframe.ismonthly ? timeframe.multiplier * 2628003 : 1
-f_sh(bool on, int sec) => on and sec >= chSec
-bool sh0  = f_sh(tf1In, 60)
-bool sh1  = f_sh(tf3In, 180)
-bool sh2  = f_sh(tf5In, 300)
-bool sh3  = f_sh(tf15In, 900)
-bool sh4  = f_sh(tf30In, 1800)
-bool sh5  = f_sh(tf60In, 3600)
-bool sh6  = f_sh(tf120In, 7200)
-bool sh7  = f_sh(tf240In, 14400)
-bool sh8  = f_sh(tf360In, 21600)
-bool sh9  = f_sh(tfDIn, 86400)
-bool sh10 = f_sh(tfWIn, 604800)
-bool sh11 = f_sh(tfMIn, 2628003)
+// timeframe.in_seconds). request.security needs a "simple" value (fixed while the script runs) for its candle count
+// (calc_bars_count), so the values below are worked out here, at the top level, only from the inputs, the chart's
+// timeframe and fixed numbers, without a type keyword and without a user function: that keeps them "simple".
+// The chart's length in seconds:
+chSec = timeframe.isseconds ? timeframe.multiplier : timeframe.isminutes ? timeframe.multiplier * 60 : timeframe.isdaily ? timeframe.multiplier * 86400 : timeframe.isweekly ? timeframe.multiplier * 604800 : timeframe.ismonthly ? timeframe.multiplier * 2628003 : 1
+// shown = ticked and not below the chart's timeframe
+sh0  = tf1In and 60 >= chSec
+sh1  = tf3In and 180 >= chSec
+sh2  = tf5In and 300 >= chSec
+sh3  = tf15In and 900 >= chSec
+sh4  = tf30In and 1800 >= chSec
+sh5  = tf60In and 3600 >= chSec
+sh6  = tf120In and 7200 >= chSec
+sh7  = tf240In and 14400 >= chSec
+sh8  = tf360In and 21600 >= chSec
+sh9  = tfDIn and 86400 >= chSec
+sh10 = tfWIn and 604800 >= chSec
+sh11 = tfMIn and 2628003 >= chSec
+// candles each shown timeframe is calculated on: enough of its own candles to cover 100,000 chart candles, plus the
+// candles before the chart's first one (two cycles and a margin); at most 100,000. A timeframe that is not shown: one.
+nd0  = sh0  ? math.min(100000, math.ceil(100000.0 * chSec / 60) + 300) : 1
+nd1  = sh1  ? math.min(100000, math.ceil(100000.0 * chSec / 180) + 150) : 1
+nd2  = sh2  ? math.min(100000, math.ceil(100000.0 * chSec / 300) + 250) : 1
+nd3  = sh3  ? math.min(100000, math.ceil(100000.0 * chSec / 900) + 100) : 1
+nd4  = sh4  ? math.min(100000, math.ceil(100000.0 * chSec / 1800) + 60) : 1
+nd5  = sh5  ? math.min(100000, math.ceil(100000.0 * chSec / 3600) + 100) : 1
+nd6  = sh6  ? math.min(100000, math.ceil(100000.0 * chSec / 7200) + 60) : 1
+nd7  = sh7  ? math.min(100000, math.ceil(100000.0 * chSec / 14400) + 100) : 1
+nd8  = sh8  ? math.min(100000, math.ceil(100000.0 * chSec / 21600) + 40) : 1
+nd9  = sh9  ? math.min(100000, math.ceil(100000.0 * chSec / 86400) + 80) : 1
+nd10 = sh10 ? math.min(100000, math.ceil(100000.0 * chSec / 604800) + 160) : 1
+nd11 = sh11 ? math.min(100000, math.ceil(100000.0 * chSec / 2628003) + 60) : 1
 var array<bool>   SHOWN = array.from(sh0, sh1, sh2, sh3, sh4, sh5, sh6, sh7, sh8, sh9, sh10, sh11)
 var array<int>    SEC   = array.from(60, 180, 300, 900, 1800, 3600, 7200, 14400, 21600, 86400, 604800, 2628003)
 var array<string> NML   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "Daily", "Weekly", "Monthly")
@@ -157,7 +175,6 @@ var array<string> NMS   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H",
 // quarter scheme of a slot: 0 = 22.5 min / 90 min, 1 = 90 min / 6 h, 2 = 6 h / day, 3 = day / week,
 // 4 = week of the month / month, 5 = 3 months / year
 f_sch(int sl) => sl <= 1 ? 0 : sl <= 4 ? 1 : sl == 7 ? 3 : sl <= 8 ? 2 : sl == 9 ? 4 : 5
-// candles calculated before the chart's first candle (two cycles and a margin)
 
 // ═══ TYPES ═══════════════════════════════════════════════════════════════════════════════
 // a possible SMT start, waiting for the first candle that takes it out
@@ -430,9 +447,9 @@ f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
 // Returns the latest bearish and bullish SMT as known at the previous candle's close (one candle back), and the
 // number of candles that had data from the other market.
 f_tf(simple int sl, simple string tfS, simple int sec, simple bool on) =>
-    bool   hAgg = sl >= 6 and sl <= 8
-    bool   pAgg = sl >= 9
-    string tfB  = on ? (hAgg ? "60" : tfS) : timeframe.period
+    hAgg = sl >= 6 and sl <= 8
+    pAgg = sl >= 9
+    tfB  = on ? (hAgg ? "60" : tfS) : timeframe.period
     [u0, h0, l0, u1, h1, l1, u2, h2, l2, u3, h3, l3, u4, h4, l4, u5, h5, l5] = request.security(symB, tfB, [time, high, low, time[1], high[1], low[1], time[2], high[2], low[2], time[3], high[3], low[3], time[4], high[4], low[4], time[5], high[5], low[5]], lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
     [rT, rH, rL, rK] = request.security(symB, on and pAgg ? "60" : tfB, f_brun(on and pAgg ? sl : -1), lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
     var int   n     = 0
@@ -672,12 +689,9 @@ f_take(int sl, int dir, int cnt, int sT, int sTC, float sP, int eT, int eTC, flo
             f_draw(sl, dir, sT, sTC, sP, eT, eTC, eP, bR, kd)
     true
 
-// one timeframe slot: run its engine on its own candles (enough of them to cover 100,000 chart candles), then draw what
-// is new (nothing on a DXY chart)
-f_slot(simple int sl, simple string tfS, simple int sec, simple int lkb, simple bool sh) =>
-    float rq   = 100000.0 * chSec / sec
-    int   n0   = int(math.ceil(rq)) + lkb
-    int   need = sh ? (n0 > 100000 ? 100000 : n0) : 1
+// one timeframe slot: run its engine on its own candles (need = how many, see nd0-nd11), then draw what is new (nothing
+// on a DXY chart)
+f_slot(simple int sl, simple string tfS, simple int sec, simple bool sh, simple int need) =>
     [c1, t1, d1, p1, t2, d2, p2, r1, k1, c3, t3, d3, p3, t4, d4, p4, r3, k3, bs] = request.security(symA, sh ? tfS : timeframe.period, f_tf(sl, tfS, sec, sh), lookahead = barmerge.lookahead_on, calc_bars_count = need)
     if sh and not onDxy
         f_take(sl, 0, c1, t1, d1, p1, t2, d2, p2, r1, k1)
@@ -697,18 +711,18 @@ if array.size(cT) > 90000
     array.shift(cL)
 
 // highest timeframe first, so a lower SMT on the same swings can see the higher one
-f_slot(11, "M", 2628003, 60, sh11)
-f_slot(10, "W", 604800, 160, sh10)
-f_slot(9, "D", 86400, 80, sh9)
-f_slot(8, "360", 21600, 40, sh8)
-f_slot(7, "240", 14400, 100, sh7)
-f_slot(6, "120", 7200, 60, sh6)
-f_slot(5, "60", 3600, 100, sh5)
-f_slot(4, "30", 1800, 60, sh4)
-f_slot(3, "15", 900, 100, sh3)
-f_slot(2, "5", 300, 250, sh2)
-f_slot(1, "3", 180, 150, sh1)
-f_slot(0, "1", 60, 300, sh0)
+f_slot(11, "M", 2628003, sh11, nd11)
+f_slot(10, "W", 604800, sh10, nd10)
+f_slot(9, "D", 86400, sh9, nd9)
+f_slot(8, "360", 21600, sh8, nd8)
+f_slot(7, "240", 14400, sh7, nd7)
+f_slot(6, "120", 7200, sh6, nd6)
+f_slot(5, "60", 3600, sh5, nd5)
+f_slot(4, "30", 1800, sh4, nd4)
+f_slot(3, "15", 900, sh3, nd3)
+f_slot(2, "5", 300, sh2, nd2)
+f_slot(1, "3", 180, sh1, nd1)
+f_slot(0, "1", 60, sh0, nd0)
 
 // an SMT stops being active when price goes beyond its end high (bearish) or end low (bullish)
 for ki = 0 to 23

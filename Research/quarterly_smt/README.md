@@ -25,3 +25,21 @@ or one over gold times that factor (DXY-like), with about 0.3% of its minutes an
 - **Chart side:** every SMT appears once, on the first chart candle after its end candle closed (never earlier), its line ends sit on the
   chart candles holding the start and end extremes, repeats are faded / hidden / kept as set, alerts follow the alert settings, and
   Max SMTs removes the oldest SMT of the busiest timeframe.
+
+## Compile checks (`compile_checks/`)
+
+The first version stopped in TradingView with `Cannot call "request.security" with argument "calc_bars_count"="need". An argument of
+"series int" type was used but a "simple int" is expected.` The candle count was worked out inside a function, with a typed local
+variable and a helper with a typed parameter (`f_lb(int sl)`), and the `sh0`-`sh11` flags came from another helper (`f_sh(bool on, int
+sec)`) that reads a global. Under each strict rule of `qual_check.py` below these come out as "series", which is the error TradingView
+gave; under the lenient reading they would not, so TradingView applies at least one of the strict rules (which one is not known from here).
+The fix works both out at the top level, without a type keyword and without a user function, from
+the inputs, the chart's timeframe and fixed numbers only, and passes them to `f_slot` as `simple` parameters. The numbers are the same
+as before (checked for all 12 timeframes on 32 chart timeframes). These checks run on the pynescript syntax tree
+(`pip install pynescript`):
+
+| File | What it does |
+|---|---|
+| `qual_check.py` | Works out the qualifier (const, input, simple, series) of every value and checks every argument that must be const, input or simple (`calc_bars_count`, `lookahead`, `simple` parameters, `input.*()`, `alertcondition()` titles, ...). By default it uses the strictest reading of the rules: a typed variable or parameter without `simple`, a reassigned or `var` variable, and a global read inside a function all count as "series". `--no-param`, `--no-var`, `--no-glob` turn single rules off, `--lenient` turns all off. The first version fails under each strict rule (the error TradingView gave); the fixed one passes under all of them. |
+| `scope_check.py` | Names used but never declared, `:=` on a global inside a function, the same name declared twice, shadowing (a TradingView warning), unknown functions. |
+| `consistency_check.py` | Functions that depend on earlier candles (`[]`, `ta.*`, `var`) called only on some candles (inside `if` / loops, a ternary branch, or the right side of `and` / `or`): TradingView warns about these. Also lists the `request.security` calls. |
