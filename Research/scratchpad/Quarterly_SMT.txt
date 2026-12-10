@@ -1,14 +1,14 @@
 //@version=6
 // ═══════════════════════════════════════════════════════════════════════════════════════
-//  QUARTERLY SMT (indicator)   version 1.3
+//  QUARTERLY SMT (indicator)   version 1.4
 //
-//  Marks SMT divergences between gold and silver (or the dollar index, turned upside down) on up to 12
+//  Marks SMT divergences between gold and silver (or the dollar index, turned upside down) on up to 8
 //  timeframes. The Quarterly Theory quarters are only used to split time.
 //
 //  QUARTERS (New York time, summer time handled; the trading day starts at 18:00 New York)
-//    1m, 3m            22.5-minute quarters of each 90-minute cycle
-//    5m, 15m, 30m      90-minute quarters of each 6-hour cycle (18-00, 00-06, 06-12, 12-18)
-//    1H, 2H, 6H        6-hour quarters of the day (18-00, 00-06, 06-12, 12-18)
+//    1m                22.5-minute quarters of each 90-minute cycle
+//    5m, 15m           90-minute quarters of each 6-hour cycle (18-00, 00-06, 06-12, 12-18)
+//    1H                6-hour quarters of the day (18-00, 00-06, 06-12, 12-18)
 //    4H                the days Monday to Thursday of the week (Friday ignored, or joined to Thursday)
 //    Daily             weeks 1 to 4 of the month (a 5th week joins week 4)
 //    Weekly, Monthly   3-month quarters of the year
@@ -29,7 +29,7 @@
 //
 //  Each timeframe is calculated on its own candles with request.security, so higher-timeframe SMTs appear on
 //  lower charts with their full history. The other market comes from a nested request on the same timeframe and is
-//  used only when its candle opens inside gold's candle. 2H, 4H, 6H: its 1-hour candles inside each gold candle.
+//  used only when its candle opens inside gold's candle. 4H: its 1-hour candles inside each gold candle.
 //  Daily, Weekly, Monthly whose candles open at other hours (e.g. DXY): its 1-hour candles of the same trading day,
 //  week or month. Only closed candles are used (the state one candle back, read with lookahead_on): nothing repaints.
 //  On a live chart the other market's last ticks of a candle can differ slightly from its history after a reload.
@@ -82,14 +82,10 @@ friIn   = input.string(F_IGN, "Friday (4H SMTs)", options = [F_IGN, F_JOIN], gro
 
 GRP_T = "Timeframes (the chart's timeframe and higher are shown)"
 tf1In   = input.bool(true,  "1m SMT", group = GRP_T, tooltip = "22.5-minute quarters, 90-minute cycles")
-tf3In   = input.bool(false, "3m SMT", group = GRP_T, tooltip = "22.5-minute quarters, 90-minute cycles")
 tf5In   = input.bool(true,  "5m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles (18-00, 00-06, 06-12, 12-18 New York)")
 tf15In  = input.bool(true,  "15m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles")
-tf30In  = input.bool(false, "30m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles")
 tf60In  = input.bool(true,  "1H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles (the day starts at 18:00 New York)")
-tf120In = input.bool(false, "2H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles")
 tf240In = input.bool(true,  "4H SMT", group = GRP_T, tooltip = "Day quarters Monday to Thursday, week cycles")
-tf360In = input.bool(false, "6H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles")
 tfDIn   = input.bool(true,  "Daily SMT", group = GRP_T, tooltip = "Week quarters 1 to 4 of the month, month cycles")
 tfWIn   = input.bool(true,  "Weekly SMT", group = GRP_T, tooltip = "3-month quarters, year cycles")
 tfMIn   = input.bool(true,  "Monthly SMT", group = GRP_T, tooltip = "3-month quarters, year cycles")
@@ -134,7 +130,7 @@ invB  = not onSil and cmpIn == C_DXY
 nmB   = onSil ? "Gold" : invB ? "DXY" : "Silver"
 symA  = ticker.standard(syminfo.tickerid)
 
-// timeframe slots 0-11: 1m 3m 5m 15m 30m 1H 2H 4H 6H D W M, with their length in seconds (a month = 2628003 s, as in
+// timeframe slots 0-11: 1m 3m 5m 15m 30m 1H 2H 4H 6H D W M (3m, 30m, 2H and 6H are not used), with their length in seconds (a month = 2628003 s, as in
 // timeframe.in_seconds). request.security needs a "simple" value (fixed while the script runs) for its candle count
 // (calc_bars_count), so the values below are worked out here, at the top level, only from the inputs, the chart's
 // timeframe and fixed numbers, without a type keyword and without a user function: that keeps them "simple". The
@@ -144,32 +140,24 @@ symA  = ticker.standard(syminfo.tickerid)
 chSec = timeframe.isseconds ? timeframe.multiplier : timeframe.isminutes ? timeframe.multiplier * 60 : timeframe.isdaily ? timeframe.multiplier * 86400 : timeframe.isweekly ? timeframe.multiplier * 604800 : timeframe.ismonthly ? timeframe.multiplier * 2628003 : 1
 // shown = ticked and not below the chart's timeframe
 sh0  = tf1In and 60 >= chSec
-sh1  = tf3In and 180 >= chSec
 sh2  = tf5In and 300 >= chSec
 sh3  = tf15In and 900 >= chSec
-sh4  = tf30In and 1800 >= chSec
 sh5  = tf60In and 3600 >= chSec
-sh6  = tf120In and 7200 >= chSec
 sh7  = tf240In and 14400 >= chSec
-sh8  = tf360In and 21600 >= chSec
 sh9  = tfDIn and 86400 >= chSec
 sh10 = tfWIn and 604800 >= chSec
 sh11 = tfMIn and 2628003 >= chSec
 // candles each shown timeframe is calculated on: enough of its own candles to cover 100,000 chart candles, plus the
 // candles before the chart's first one (two cycles and a margin); at most 100,000. A timeframe that is not shown: one.
 nd0  = sh0  ? math.min(100000, math.ceil(100000.0 * chSec / 60) + 300) : 1
-nd1  = sh1  ? math.min(100000, math.ceil(100000.0 * chSec / 180) + 150) : 1
 nd2  = sh2  ? math.min(100000, math.ceil(100000.0 * chSec / 300) + 250) : 1
 nd3  = sh3  ? math.min(100000, math.ceil(100000.0 * chSec / 900) + 100) : 1
-nd4  = sh4  ? math.min(100000, math.ceil(100000.0 * chSec / 1800) + 60) : 1
 nd5  = sh5  ? math.min(100000, math.ceil(100000.0 * chSec / 3600) + 100) : 1
-nd6  = sh6  ? math.min(100000, math.ceil(100000.0 * chSec / 7200) + 60) : 1
 nd7  = sh7  ? math.min(100000, math.ceil(100000.0 * chSec / 14400) + 100) : 1
-nd8  = sh8  ? math.min(100000, math.ceil(100000.0 * chSec / 21600) + 40) : 1
 nd9  = sh9  ? math.min(100000, math.ceil(100000.0 * chSec / 86400) + 80) : 1
 nd10 = sh10 ? math.min(100000, math.ceil(100000.0 * chSec / 604800) + 160) : 1
 nd11 = sh11 ? math.min(100000, math.ceil(100000.0 * chSec / 2628003) + 60) : 1
-var array<bool>   SHOWN = array.from(sh0, sh1, sh2, sh3, sh4, sh5, sh6, sh7, sh8, sh9, sh10, sh11)
+var array<bool>   SHOWN = array.from(sh0, false, sh2, sh3, false, sh5, false, sh7, false, sh9, sh10, sh11)
 var array<int>    SEC   = array.from(60, 180, 300, 900, 1800, 3600, 7200, 14400, 21600, 86400, 604800, 2628003)
 var array<string> NML   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "Daily", "Weekly", "Monthly")
 var array<string> NMS   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "D", "W", "M")
@@ -501,7 +489,7 @@ f_tf(simple int sl, simple string tfS, simple int sec, simple bool on) =>
     // (a timeframe that is not shown is calculated on one candle only, see calc_bars_count)
     n += 1
     int tc = na(time_close) ? time + sec * 1000 : time_close
-    // the other market's candle: its candle on the same timeframe when that one opens inside this candle; 2H, 4H, 6H:
+    // the other market's candle: its candle on the same timeframe when that one opens inside this candle; 4H:
     // its 1-hour candles inside this candle (not until six of them exist: the first ones may be incomplete); Daily,
     // Weekly, Monthly whose candles open at other hours: its 1-hour candles of the same trading day / week / month.
     // Otherwise none (the candle has no data from the other market).
@@ -721,22 +709,14 @@ f_use(11, sh11, b11n, b11s, b11c, b11p, b11e, b11f, b11q, b11r, b11k, u11n, u11s
 f_use(10, sh10, b10n, b10s, b10c, b10p, b10e, b10f, b10q, b10r, b10k, u10n, u10s, u10c, u10p, u10e, u10f, u10q, u10r, u10k, o10)
 [b9n, b9s, b9c, b9p, b9e, b9f, b9q, b9r, b9k, u9n, u9s, u9c, u9p, u9e, u9f, u9q, u9r, u9k, o9] = request.security(symA, sh9 ? "D" : timeframe.period, f_tf(9, "D", 86400, sh9), lookahead = barmerge.lookahead_on, calc_bars_count = nd9)
 f_use(9, sh9, b9n, b9s, b9c, b9p, b9e, b9f, b9q, b9r, b9k, u9n, u9s, u9c, u9p, u9e, u9f, u9q, u9r, u9k, o9)
-[b8n, b8s, b8c, b8p, b8e, b8f, b8q, b8r, b8k, u8n, u8s, u8c, u8p, u8e, u8f, u8q, u8r, u8k, o8] = request.security(symA, sh8 ? "360" : timeframe.period, f_tf(8, "360", 21600, sh8), lookahead = barmerge.lookahead_on, calc_bars_count = nd8)
-f_use(8, sh8, b8n, b8s, b8c, b8p, b8e, b8f, b8q, b8r, b8k, u8n, u8s, u8c, u8p, u8e, u8f, u8q, u8r, u8k, o8)
 [b7n, b7s, b7c, b7p, b7e, b7f, b7q, b7r, b7k, u7n, u7s, u7c, u7p, u7e, u7f, u7q, u7r, u7k, o7] = request.security(symA, sh7 ? "240" : timeframe.period, f_tf(7, "240", 14400, sh7), lookahead = barmerge.lookahead_on, calc_bars_count = nd7)
 f_use(7, sh7, b7n, b7s, b7c, b7p, b7e, b7f, b7q, b7r, b7k, u7n, u7s, u7c, u7p, u7e, u7f, u7q, u7r, u7k, o7)
-[b6n, b6s, b6c, b6p, b6e, b6f, b6q, b6r, b6k, u6n, u6s, u6c, u6p, u6e, u6f, u6q, u6r, u6k, o6] = request.security(symA, sh6 ? "120" : timeframe.period, f_tf(6, "120", 7200, sh6), lookahead = barmerge.lookahead_on, calc_bars_count = nd6)
-f_use(6, sh6, b6n, b6s, b6c, b6p, b6e, b6f, b6q, b6r, b6k, u6n, u6s, u6c, u6p, u6e, u6f, u6q, u6r, u6k, o6)
 [b5n, b5s, b5c, b5p, b5e, b5f, b5q, b5r, b5k, u5n, u5s, u5c, u5p, u5e, u5f, u5q, u5r, u5k, o5] = request.security(symA, sh5 ? "60" : timeframe.period, f_tf(5, "60", 3600, sh5), lookahead = barmerge.lookahead_on, calc_bars_count = nd5)
 f_use(5, sh5, b5n, b5s, b5c, b5p, b5e, b5f, b5q, b5r, b5k, u5n, u5s, u5c, u5p, u5e, u5f, u5q, u5r, u5k, o5)
-[b4n, b4s, b4c, b4p, b4e, b4f, b4q, b4r, b4k, u4n, u4s, u4c, u4p, u4e, u4f, u4q, u4r, u4k, o4] = request.security(symA, sh4 ? "30" : timeframe.period, f_tf(4, "30", 1800, sh4), lookahead = barmerge.lookahead_on, calc_bars_count = nd4)
-f_use(4, sh4, b4n, b4s, b4c, b4p, b4e, b4f, b4q, b4r, b4k, u4n, u4s, u4c, u4p, u4e, u4f, u4q, u4r, u4k, o4)
 [b3n, b3s, b3c, b3p, b3e, b3f, b3q, b3r, b3k, u3n, u3s, u3c, u3p, u3e, u3f, u3q, u3r, u3k, o3] = request.security(symA, sh3 ? "15" : timeframe.period, f_tf(3, "15", 900, sh3), lookahead = barmerge.lookahead_on, calc_bars_count = nd3)
 f_use(3, sh3, b3n, b3s, b3c, b3p, b3e, b3f, b3q, b3r, b3k, u3n, u3s, u3c, u3p, u3e, u3f, u3q, u3r, u3k, o3)
 [b2n, b2s, b2c, b2p, b2e, b2f, b2q, b2r, b2k, u2n, u2s, u2c, u2p, u2e, u2f, u2q, u2r, u2k, o2] = request.security(symA, sh2 ? "5" : timeframe.period, f_tf(2, "5", 300, sh2), lookahead = barmerge.lookahead_on, calc_bars_count = nd2)
 f_use(2, sh2, b2n, b2s, b2c, b2p, b2e, b2f, b2q, b2r, b2k, u2n, u2s, u2c, u2p, u2e, u2f, u2q, u2r, u2k, o2)
-[b1n, b1s, b1c, b1p, b1e, b1f, b1q, b1r, b1k, u1n, u1s, u1c, u1p, u1e, u1f, u1q, u1r, u1k, o1] = request.security(symA, sh1 ? "3" : timeframe.period, f_tf(1, "3", 180, sh1), lookahead = barmerge.lookahead_on, calc_bars_count = nd1)
-f_use(1, sh1, b1n, b1s, b1c, b1p, b1e, b1f, b1q, b1r, b1k, u1n, u1s, u1c, u1p, u1e, u1f, u1q, u1r, u1k, o1)
 [b0n, b0s, b0c, b0p, b0e, b0f, b0q, b0r, b0k, u0n, u0s, u0c, u0p, u0e, u0f, u0q, u0r, u0k, o0] = request.security(symA, sh0 ? "1" : timeframe.period, f_tf(0, "1", 60, sh0), lookahead = barmerge.lookahead_on, calc_bars_count = nd0)
 f_use(0, sh0, b0n, b0s, b0c, b0p, b0e, b0f, b0q, b0r, b0k, u0n, u0s, u0c, u0p, u0e, u0f, u0q, u0r, u0k, o0)
 
