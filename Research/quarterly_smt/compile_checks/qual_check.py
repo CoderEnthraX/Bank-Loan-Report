@@ -1,6 +1,9 @@
 """Qualifier check (const < input < simple < series) of a Pine v6 script on the pynescript tree.
 strict model (default): a parameter or variable with a type keyword but no qualifier keyword is 'series'; a variable
-that is reassigned or declared with var is 'series'; a global read inside a function is 'series'.
+that is reassigned or declared with var is 'series'; a global read inside a function is 'series'; a parameter of a
+function that is called from more than one place is 'series' inside it, even when declared simple (one request.security
+line inside such a function gets a different value on each call). --no-param, --no-var, --no-glob, --no-multi turn
+single rules off.
 lenient model (--lenient): typed declarations and typed parameters keep the qualifier of their value / argument.
 Checks every argument that must be const / input / simple."""
 import sys
@@ -12,6 +15,9 @@ strict = "--lenient" not in sys.argv
 R_PARAM = strict and "--no-param" not in sys.argv     # typed parameter without qualifier -> series
 R_VAR = strict and "--no-var" not in sys.argv         # typed declaration without qualifier -> series
 R_GLOB = strict and "--no-glob" not in sys.argv       # global read inside a function -> series
+# a parameter read inside a function that is called from more than one place -> series, even if declared simple:
+# one request.security line inside such a function gets a different value on each call (Pine v6 dynamic requests)
+R_MULTI = strict and "--no-multi" not in sys.argv
 files = [a for a in sys.argv[1:] if not a.startswith("--")]
 SERIES_VARS = {"time", "time_close", "high", "low", "open", "close", "bar_index", "volume"}
 CONST_NS = {"color", "position", "size", "text", "xloc", "yloc", "line", "label", "format", "barmerge", "alert", "shape", "location", "extend", "display"}
@@ -26,8 +32,8 @@ REQ = {  # (namespace, function): {argument name or position: max qualifier}
 
 
 class Ctx:
-    def __init__(self, funcs, out):
-        self.funcs, self.out, self.memo = funcs, out, {}
+    def __init__(self, funcs, out, calls):
+        self.funcs, self.out, self.memo, self.calls = funcs, out, {}, calls
 
 
 def reassigned_names(stmts):
@@ -137,7 +143,8 @@ def q_call(e, env, ctx, where):
         key = (f.id, tuple(pq))
         if key not in ctx.memo:
             ctx.memo[key] = R
-            fenv = [env[0], {"vars": {p.name: pq[i] for i, p in enumerate(fd.args)}, "global": False, "infunc": True}]
+            body_q = [R if (R_MULTI and ctx.calls.get(f.id, 0) > 1) else q for q in pq]
+            fenv = [env[0], {"vars": {p.name: body_q[i] for i, p in enumerate(fd.args)}, "global": False, "infunc": True}]
             ctx.memo[key] = run_block(fd.body, fenv, ctx, f.id)
         return ctx.memo[key]
     return R
@@ -197,7 +204,17 @@ def run_block(stmts, env, ctx, where):
 for path in files:
     tree = A.parse(open(path, encoding="utf8").read())
     out = []
-    ctx = Ctx({}, out)
+    calls = {}
+    def count(n):
+        if isinstance(n, list):
+            for x in n: count(x)
+            return
+        if isinstance(n, A.Call) and isinstance(n.func, A.Name):
+            calls[n.func.id] = calls.get(n.func.id, 0) + 1
+        if isinstance(n, A.AST):
+            for f in n._fields: count(getattr(n, f, None))
+    count(tree.body)
+    ctx = Ctx({}, out, calls)
     genv = [{"vars": {}, "global": True, "infunc": False}]
     run_block(tree.body, genv, ctx, "global")
     errs = [o for o in out if not o.startswith("info")]

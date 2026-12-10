@@ -28,18 +28,27 @@ or one over gold times that factor (DXY-like), with about 0.3% of its minutes an
 
 ## Compile checks (`compile_checks/`)
 
-The first version stopped in TradingView with `Cannot call "request.security" with argument "calc_bars_count"="need". An argument of
-"series int" type was used but a "simple int" is expected.` The candle count was worked out inside a function, with a typed local
-variable and a helper with a typed parameter (`f_lb(int sl)`), and the `sh0`-`sh11` flags came from another helper (`f_sh(bool on, int
-sec)`) that reads a global. Under each strict rule of `qual_check.py` below these come out as "series", which is the error TradingView
-gave; under the lenient reading they would not, so TradingView applies at least one of the strict rules (which one is not known from here).
-The fix works both out at the top level, without a type keyword and without a user function, from
-the inputs, the chart's timeframe and fixed numbers only, and passes them to `f_slot` as `simple` parameters. The numbers are the same
-as before (checked for all 12 timeframes on 32 chart timeframes). These checks run on the pynescript syntax tree
-(`pip install pynescript`):
+TradingView stopped the first version, and the two fixes after it, with `Cannot call "request.security" with argument
+"calc_bars_count"="need". An argument of "series int" type was used but a "simple int" is expected.` (CE10123).
+
+- **First version:** the candle count was worked out inside a function, with a typed local variable and helpers with typed parameters.
+- **Second fix (version 1.2):** the candle counts (`nd0`-`nd11`) were worked out at the top level and passed to `f_slot` as a `simple int`
+  parameter. TradingView still gave the same error.
+- **What they had in common:** the `request.security` call sat inside one function (`f_slot`) that was called 12 times, once per
+  timeframe, with a different candle count each time. The explanation that fits all three failures: Pine v6 runs such a call as one
+  dynamic request, so a value that differs from call to call counts as "series" there, even when it arrives through a `simple`
+  parameter. TradingView's documentation does not say this in so many words, so version 1.3 does not depend on it.
+- **Version 1.3:** the 12 `request.security` calls are made at the top level, one line per timeframe, each with its own candle count, in
+  the same way as TradingView's own example on its [Type system](https://www.tradingview.com/pine-script-docs/language/type-system/) page.
+  `f_slot` became `f_use`, which only draws what its line's request returned. Nothing else changed: the rest of the script has the same
+  syntax tree as version 1.2 (155 parts unchanged), and the candle counts are the same numbers as in the first version (checked for all
+  12 timeframes on 32 chart timeframes).
+
+These checks run on the pynescript syntax tree (`pip install pynescript`). Results on version 1.3 are in `results.log`.
 
 | File | What it does |
 |---|---|
-| `qual_check.py` | Works out the qualifier (const, input, simple, series) of every value and checks every argument that must be const, input or simple (`calc_bars_count`, `lookahead`, `simple` parameters, `input.*()`, `alertcondition()` titles, ...). By default it uses the strictest reading of the rules: a typed variable or parameter without `simple`, a reassigned or `var` variable, and a global read inside a function all count as "series". `--no-param`, `--no-var`, `--no-glob` turn single rules off, `--lenient` turns all off. The first version fails under each strict rule (the error TradingView gave); the fixed one passes under all of them. |
+| `qual_check.py` | Works out the qualifier (const, input, simple, series) of every value and checks every argument that must be const, input or simple (`calc_bars_count`, `lookahead`, `simple` parameters, `input.*()`, `alertcondition()` titles, ...). By default it uses the strictest reading of the rules: a typed variable or parameter without `simple`, a reassigned or `var` variable, and a global read inside a function all count as "series". A fourth rule covers the cause above: a parameter of a function that is called more than once counts as "series" inside it, even when declared `simple`. `--no-param`, `--no-var`, `--no-glob`, `--no-multi` turn single rules off, `--lenient` turns all off. The first version fails under every strict rule; version 1.2 fails only under the fourth rule, with exactly TradingView's error (`calc_bars_count` is series); version 1.3 passes under every rule. |
 | `scope_check.py` | Names used but never declared, `:=` on a global inside a function, the same name declared twice, shadowing (a TradingView warning), unknown functions. |
 | `consistency_check.py` | Functions that depend on earlier candles (`[]`, `ta.*`, `var`) called only on some candles (inside `if` / loops, a ternary branch, or the right side of `and` / `or`): TradingView warns about these. Also lists the `request.security` calls. |
+| `request_check.py` | Requested expressions that read a variable from outside them which is reassigned or declared with `var` (TradingView error "Cannot use a mutable variable as an argument of the request.security function"), and the number of requests the script makes, a request inside a function counting once per call (TradingView allows 40; version 1.3 makes 36, the same as before). |

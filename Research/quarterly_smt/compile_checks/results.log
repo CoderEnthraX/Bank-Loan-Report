@@ -1,0 +1,50 @@
+Compile checks, 2026-12-10. File: TradingView/Quarterly_SMT.pine (version 1.3, 794 lines)
+
+== syntax, shadowing, inline titles
+parsed ok 182 Quarterly_SMT.pine
+   tabs 0 trailing spaces 0 indent not x4 (non-comment, may be line continuations): []
+Quarterly_SMT.pine: 0 shadowing declarations
+Quarterly_SMT.pine: 0 inline-title warnings
+
+== scope_check.py
+Quarterly_SMT.pine : 0 findings
+
+== consistency_check.py
+Quarterly_SMT.pine : functions that depend on earlier bars: ['f_brun', 'f_dir', 'f_tf']
+   conditional calls of those functions: none
+   request.security calls (line, in, executed): [(455, 'f_tf', 'every bar'), (456, 'f_tf', 'every bar'), (718, 'global', 'every bar'), (720, 'global', 'every bar'), (722, 'global', 'every bar'), (724, 'global', 'every bar'), (726, 'global', 'every bar'), (728, 'global', 'every bar'), (730, 'global', 'every bar'), (732, 'global', 'every bar'), (734, 'global', 'every bar'), (736, 'global', 'every bar'), (738, 'global', 'every bar'), (740, 'global', 'every bar')]
+
+== request_check.py
+Quarterly_SMT.pine : 0 request expression problems; 36 request instances (limit 40); 14 request lines
+
+== qual_check.py, version 1.3, every mode
+Quarterly_SMT.pine [strict]: 0 qualifier errors
+Quarterly_SMT.pine [--no-param]: 0 qualifier errors
+Quarterly_SMT.pine [--no-var]: 0 qualifier errors
+Quarterly_SMT.pine [--no-glob]: 0 qualifier errors
+Quarterly_SMT.pine [--no-multi]: 0 qualifier errors
+Quarterly_SMT.pine [--no-param --no-var --no-glob]: 0 qualifier errors
+Quarterly_SMT.pine [--lenient]: 0 qualifier errors
+
+== qual_check.py, earlier versions (from git), strict
+first_version.pine [strict]: 17 qualifier errors
+    line 699: f_slot() parameter 'sh' needs simple, got series
+    line 680: f_tf() parameter 'sl' needs simple, got series
+    line 680: f_tf() parameter 'tfS' needs simple, got series
+    line 680: f_tf() parameter 'sec' needs simple, got series
+    line 680: f_tf() parameter 'on' needs simple, got series
+version_1_2.pine [strict]: 5 qualifier errors
+    line 695: f_tf() parameter 'sl' needs simple, got series
+    line 695: f_tf() parameter 'tfS' needs simple, got series
+    line 695: f_tf() parameter 'sec' needs simple, got series
+    line 695: f_tf() parameter 'on' needs simple, got series
+    line 695: request.security argument 'calc_bars_count' is series, needs simple
+
+== version 1.2 with only the multi-call rule on, and with it off
+version_1_2.pine [--no-param --no-var --no-glob]: 5 qualifier errors
+    line 695: f_tf() parameter 'sl' needs simple, got series
+    line 695: f_tf() parameter 'tfS' needs simple, got series
+    line 695: f_tf() parameter 'sec' needs simple, got series
+    line 695: f_tf() parameter 'on' needs simple, got series
+    line 695: request.security argument 'calc_bars_count' is series, needs simple
+version_1_2.pine [--no-multi]: 0 qualifier errors
