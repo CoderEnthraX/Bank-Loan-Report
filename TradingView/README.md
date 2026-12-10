@@ -9,6 +9,7 @@
 | [`Fractal_Breakout_Grid.pine`](Fractal_Breakout_Grid.pine) | **Fractal Breakout Grid** (v3.1): 12 long breakout strategies on swing highs (your 9 + an M5, an M15 and an M1 one), each on its own timeframe, all at once or one by one, with a results table, money management (position size in $ risk, lots or % of equity; 28 loss recovery rules, profit ladder, hard cap, next trade's lots) and optional filters / exits. See below. |
 | [`Fractal_Breakout_Grid_Strategy.pine`](Fractal_Breakout_Grid_Strategy.pine) | The same as a **strategy** for TradingView's Strategy Tester: the same rules and money, executed with TradingView orders (see v3 below). |
 | [`../MetaTrader5/FractalBreakoutGridEA.mq5`](../MetaTrader5/FractalBreakoutGridEA.mq5) | The Fractal Breakout Grid as a **MetaTrader 5 EA**: the same 12 strategies, rules and money, with the stops moved on every tick (see below). |
+| [`Quarterly_SMT.pine`](Quarterly_SMT.pine) | **Quarterly SMT** (indicator): SMT divergences between gold and silver / the dollar index on up to 12 timeframes at once (1m to Monthly), each split into its Quarterly Theory quarters. Higher-timeframe SMTs show on lower charts, nothing repaints, with alerts. See below. |
 | [`Quarterly_Theory_SMT.pine`](Quarterly_Theory_SMT.pine) | **Quarterly Theory SMT** (indicator): quarters at 6 levels in New York time, True Opens and sequential SMT between gold and silver / the dollar index, with signals, trades in R and a table. See below. |
 | [`Quarterly_Theory_SMT_Strategy.pine`](Quarterly_Theory_SMT_Strategy.pine) | The same engine as a **strategy** for the Strategy Tester (identical signals and trades), with position sizing. |
 
@@ -35,6 +36,124 @@ text, so it fits whatever font the Mac uses.
 4. Run the EA on one computer only. Two computers on the same account with the same magic number cannot see each other, so the copy
    check cannot stop that. The **Broker server clock = Auto** setting uses the computer's clock, so keep the date, time and time zone set
    automatically.
+
+## Quarterly SMT (indicator)
+
+File: [`Quarterly_SMT.pine`](Quarterly_SMT.pine) (the same code as text: `Research/scratchpad/Quarterly_SMT.txt`). An indicator only, with no trades. It marks SMT divergences between gold and silver, or
+between gold and the dollar index (turned upside down), on up to 12 timeframes at once. Here the quarters only split time: this indicator
+has no True Opens, PSP or CISD. The older Quarterly Theory SMT files below are unchanged.
+
+**Which chart.**
+- Gold chart: compared with silver (default) or with the dollar index (setting *On a gold chart, compare with*).
+- Silver chart: compared with gold.
+- Dollar index chart: nothing is drawn, because the dollar is only used for the comparison.
+
+The three symbols are settings (defaults `OANDA:XAUUSD`, `OANDA:XAGUSD` and `TVC:DXY`).
+
+**Timeframes.** Tick the SMT timeframes you want: 1m, 3m, 5m, 15m, 30m, 1H, 2H, 4H, 6H, Daily, Weekly and Monthly.
+- Ticked by default: 1m, 5m, 15m, 1H, 4H, Daily, Weekly and Monthly.
+- Only the chart's timeframe and higher ones are shown.
+- Each timeframe is worked out on its own candles, so a Weekly or Monthly SMT also shows on a 1-minute chart.
+
+| SMT timeframe | Quarter | Cycle |
+|---|---|---|
+| 1m, 3m | 22.5 minutes | 90 minutes |
+| 5m, 15m, 30m | 90 minutes | 6 hours: 18-00, 00-06, 06-12, 12-18 New York |
+| 1H, 2H, 6H | 6 hours | trading day (it starts at 18:00 New York) |
+| 4H | one day, Monday to Thursday | week |
+| Daily | weeks 1 to 4 of the month (a 5th week joins week 4) | month |
+| Weekly, Monthly | 3 months (Jan-Mar, Apr-Jun, Jul-Sep, Oct-Dec) | year |
+
+All times are New York time, and summer time is handled.
+
+**How a bearish SMT is found** (a bullish one is the same at the lows):
+1. **Swing high:** a candle whose high is above the highs of the candles on both sides of it. Equal highs are not a swing.
+2. **Start:** the highest swing high of a quarter, once that quarter is over, if no later candle of the same quarter went above it.
+3. **End:** the first later candle that goes above the start's high. It does not have to be a swing. It must be in a later quarter of
+   the same cycle (setting *Cycle boundary*: or of the next cycle).
+4. **The other market must hold:** silver must not go above its reference high, from that reference up to and including the end candle.
+   For the dollar index it is the other way round: its low must not go lower.
+   - Reference (default *Same quarter*): silver's highest swing high of the start quarter, or its highest high of that quarter when it
+     has no swing there.
+   - Reference *Same candle ±1*: silver's highest high on gold's start candle and the candles right before and after it.
+5. Every SMT spans at least 3 candles. A start is used only once: the first candle that goes above it ends it, SMT or not.
+
+**SMT rules (settings).**
+- *SMT type*: **Sequential** (default; start and end in different quarters), **Normal** (the start is any recent swing high that has
+  not been taken out, and the end can be in the same quarter; the other market is compared on the start candle ±1), or **Both** (normal
+  ones get an N tag).
+- *SMT length rule*: **A** = the quarters and cycles decide (default); **B** = the end must be in the quarter right after the start's
+  quarter; **C** = the SMT may be at most N candles long (default 18); or **A + B + C**.
+- *Friday (4H SMTs)*: Friday is ignored (default) or joined to Thursday. When Friday is ignored, a start that Friday takes out is
+  cancelled.
+
+**On the chart.**
+- An SMT of the chart's own timeframe is a solid line: red for bearish and green for bullish.
+- Higher-timeframe SMTs are grey dashed lines. Their label gives the timeframe and the direction, for example `4H SMT · bearish`. With
+  *Label style = Short tags* it reads `4H ▼`.
+- Hover over a label to see the start and end times and prices, and the other market's level that held.
+- Sometimes a higher-timeframe SMT uses the same swings as a lower one: the lower SMT's start and end candles sit inside the higher one's.
+  By default the lower one is then faded to a thin dotted line and tagged with the highest such timeframe, for example `5m SMT (→ 30m)`
+  when a 15m SMT and a 30m SMT both use those swings. You can also keep both, or hide the lower one.
+- With the default rules this can only happen between timeframes that share the same quarters (1m and 3m; 5m, 15m and 30m; 1H, 2H and 6H;
+  Weekly and Monthly). A 15m SMT stays inside one 6-hour cycle, while a 1H SMT always spans two different 6-hour quarters, so they can
+  never use the same swings.
+- The table lists each shown timeframe's last SMT, when it ended, and whether it is still active. An SMT stays active until price goes
+  beyond its end high (bearish) or end low (bullish), or a newer SMT the other way forms on that timeframe.
+- *Max SMTs on the chart* (default 150, at most 240): when there are more, the timeframe with the most SMTs on the chart loses its
+  oldest one. So the busy low timeframes make room, and the rarer higher-timeframe SMTs stay. Hidden repeats do not count.
+
+**Alerts.** Create one alert with the condition *Any alert() function call*.
+- *Alert for*: every shown timeframe (default), the chart's timeframe only, or only when a higher-timeframe SMT in the same direction is
+  still active.
+- *Alert direction*: both, bearish only or bullish only.
+- The alert conditions *Bearish SMT*, *Bullish SMT* and *Any SMT* follow the same settings.
+- An SMT that only repeats a higher one on the same swings sends no alert of its own, because the higher one already alerts. With
+  *Chart timeframe only* it does alert, because the higher one sends none there.
+
+**No repainting.** Only closed candles are used. An SMT appears on the first chart candle after its end candle has closed, and it never
+moves or disappears afterwards.
+
+**Good to know.**
+- **6H:** 6H SMTs use the same 6-hour quarters as 1H, so each quarter holds one 6H candle. A candle belongs to the quarter it opens in.
+- **The other market's candle:** the indicator uses the other market's candle on the same timeframe, but only when that candle opens
+  inside gold's candle, so the two always cover the same time. If the other market has no candle there (missing data), that candle is
+  left out of the other market's check.
+  - **2H, 4H and 6H:** the dollar's own 2H, 4H and 6H candles start at other hours than gold's. So the indicator always combines the
+    other market's 1-hour candles that open inside each gold candle.
+  - **Daily, Weekly and Monthly:** if the other market's candles start at other hours than gold's (this can happen with the dollar
+    index), the indicator uses the other market's 1-hour candles of the same trading day, week or month instead.
+  - At the very start of the other market's 1-hour history, its first day, week or month may be incomplete. The same goes for its
+    first few 1-hour candles on 2H, 4H and 6H. Those candles are left out of the check rather than compared with incomplete data.
+- **Normal SMTs** always compare the other market on the start candle ±1.
+- **Weeks of the month** start on Monday. Week 1 is the week that holds the month's first weekday.
+- **Unusual chart timeframes:** on a timeframe that is not in the list (for example 10 minutes) there are no solid chart-timeframe SMTs.
+  The higher ones still show.
+- **How far back:** each timeframe is calculated over the chart's history (up to 100,000 chart candles) plus two cycles. SMTs that ended
+  before the chart's first candle are not drawn.
+- **Data requests:** the indicator uses at most 36 of the 40 that TradingView allows (three per timeframe).
+- **Live chart vs reload:** each SMT uses the other market's candle as it was when gold's candle closed. On a live chart the other
+  market's last ticks of that candle can still change a little afterwards. So in rare cases an SMT seen live can differ from the
+  history after reloading the chart. On reload, the history is used as it is.
+- **Session settings:** the timeframes are calculated on the symbol's standard data. On a chart that shows fewer candles (for example
+  regular trading hours only on futures), a timeframe can form two SMTs between two chart candles. Only the newer one is drawn then.
+
+**How it was tested** (scripts and results in `Research/quarterly_smt/`; TradingView itself cannot run here):
+- `twin.py` copies the indicator's logic line by line in Python, and `brute.py` finds the SMTs a second, independent way, straight from
+  the rules above. They were run on the repository's gold 1-minute data, 2021 to 2026, on all 12 timeframes and every combination of
+  SMT type, length rule, cycle boundary, reference and Friday setting. That gave about 6.2 million SMTs, with 0 differences between the
+  two.
+- The quarters were checked on 2.1 million minutes, including every summer-time change and month end: 0 differences from plain New
+  York calendar dates.
+- The other market's candle, as the indicator sees it, matched its true high and low on every candle. This was also checked with its
+  Daily, Weekly and Monthly candles opening 2 hours later than gold's, to exercise the 1-hour fallback. There is no silver or dollar
+  1-minute data in the repository, so the other market is synthetic (gold times a slowly drifting random factor, with missing minutes
+  and days).
+- `chart_sim.py` repeats the chart side. Every SMT appears once, on the first chart candle after its end candle closed, never earlier,
+  and its line ends sit on the candles with the start and end highs (lows). Repeats are faded, hidden or kept as set, alerts follow the
+  settings, and *Max SMTs* removes the oldest SMT of the busiest timeframe.
+- The Pine code passed a parser, a shadowing check and an inline-title check, and three independent reviews for compile errors,
+  warnings and repainting.
 
 ## Quarterly Theory SMT (indicator and strategy)
 

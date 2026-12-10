@@ -1,0 +1,763 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//  QUARTERLY SMT (indicator)
+//
+//  Marks SMT divergences between gold and silver (or the dollar index, turned upside down) on up to 12
+//  timeframes. The Quarterly Theory quarters are only used to split time.
+//
+//  QUARTERS (New York time, summer time handled; the trading day starts at 18:00 New York)
+//    1m, 3m            22.5-minute quarters of each 90-minute cycle
+//    5m, 15m, 30m      90-minute quarters of each 6-hour cycle (18-00, 00-06, 06-12, 12-18)
+//    1H, 2H, 6H        6-hour quarters of the day (18-00, 00-06, 06-12, 12-18)
+//    4H                the days Monday to Thursday of the week (Friday ignored, or joined to Thursday)
+//    Daily             weeks 1 to 4 of the month (a 5th week joins week 4)
+//    Weekly, Monthly   3-month quarters of the year
+//
+//  SWING HIGH: a candle whose high is above the highs of the candle before it and the candle after it
+//  (swing low: the mirror). Equal highs are not a swing.
+//
+//  BEARISH SEQUENTIAL SMT (bullish = the mirror at the lows)
+//    Start: the highest swing high of a finished quarter, if no later candle of that quarter went above it.
+//    End:   the first later candle that goes above the start's high (it does not have to be a swing), in a
+//           later quarter of the same cycle (or of the next cycle, if allowed).
+//    The other market must not go above its own reference high, from that reference up to and including the
+//    end candle. Reference: its highest swing high of the start quarter (setting: its highest high on gold's
+//    start candle ±1). Silver is compared high with high; DXY is turned upside down (its low must not go lower).
+//  NORMAL SMT: the start is any recent swing high that has not been taken out; the end can be in the same
+//    quarter. The other market is compared on the start candle ±1.
+//  Every SMT spans at least 3 candles. A start is used once: the first candle that takes it out ends it.
+//
+//  Each timeframe is calculated on its own candles with request.security, so higher-timeframe SMTs appear on
+//  lower charts with their full history. The other market comes from a nested request on the same timeframe and is
+//  used only when its candle opens inside gold's candle. 2H, 4H, 6H: its 1-hour candles inside each gold candle.
+//  Daily, Weekly, Monthly whose candles open at other hours (e.g. DXY): its 1-hour candles of the same trading day,
+//  week or month. Only closed candles are used (the state one candle back, read with lookahead_on): nothing repaints.
+//  On a live chart the other market's last ticks of a candle can differ slightly from its history after a reload.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+indicator("Quarterly SMT", shorttitle = "Q-SMT", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+// ═══ CONSTANTS ═══════════════════════════════════════════════════════════════════════════
+TZ      = "America/New_York"
+C_SIL   = "Silver"
+C_DXY   = "DXY"
+T_SEQ   = "Sequential"
+T_NOR   = "Normal"
+T_BOTH  = "Both"
+R_A     = "A: quarters"
+R_AB    = "A + B: neighbouring quarters only"
+R_AC    = "A + C: max length in candles"
+R_ABC   = "A + B + C"
+Y_SAME  = "Same cycle only"
+Y_NEXT  = "Can cross into the next cycle"
+M_QTR   = "Same quarter"
+M_CDL   = "Same candle ±1"
+F_IGN   = "Ignore Friday (Mon-Thu)"
+F_JOIN  = "Join Friday to Thursday"
+S_LONG  = "Long tags"
+S_SHORT = "Short tags"
+D_FADE  = "Fade the lower one"
+D_KEEP  = "Keep both"
+D_HIDE  = "Hide the lower one"
+A_ALL   = "Every shown timeframe"
+A_CHART = "Chart timeframe only"
+A_HTF   = "Only when a higher-timeframe SMT agrees"
+A_BOTH  = "Bearish and bullish"
+A_BEAR  = "Bearish only"
+A_BULL  = "Bullish only"
+
+// ═══ INPUTS ══════════════════════════════════════════════════════════════════════════════
+GRP_S = "Symbols"
+goldIn = input.symbol("OANDA:XAUUSD", "Gold", group = GRP_S)
+silvIn = input.symbol("OANDA:XAGUSD", "Silver", group = GRP_S)
+dxyIn  = input.symbol("TVC:DXY", "Dollar index (DXY)", group = GRP_S)
+cmpIn  = input.string(C_SIL, "On a gold chart, compare with", options = [C_SIL, C_DXY], group = GRP_S, tooltip = "Gold chart: SMTs against silver (moves with gold) or the dollar index (moves against gold, so it is turned upside down).\nSilver chart: always against gold.\nDXY chart: nothing is drawn.")
+
+GRP_R = "SMT rules"
+typeIn  = input.string(T_SEQ, "SMT type", options = [T_SEQ, T_NOR, T_BOTH], group = GRP_R, tooltip = "Sequential: the start is the highest swing high (lowest swing low) of a finished quarter and the end is in a later quarter.\nNormal: the start is any recent swing that has not been taken out; the end can be in the same quarter. The other market is compared on the start candle ±1.\nBoth: both kinds; normal ones get an N tag.")
+lenIn   = input.string(R_A, "SMT length rule", options = [R_A, R_AB, R_AC, R_ABC], group = GRP_R, tooltip = "A: the quarters and cycles of each timeframe decide (see Cycle boundary).\nB: the end must be in the quarter right after the start's quarter (normal SMTs: the same or the next quarter).\nC: an SMT may not be longer than the number of candles below.")
+maxCIn  = input.int(18, "C: max SMT length (candles)", minval = 3, maxval = 500, group = GRP_R, tooltip = "Counted on the SMT's own timeframe, the start and end candles included. Used only with A + C and A + B + C.")
+cycIn   = input.string(Y_SAME, "Cycle boundary", options = [Y_SAME, Y_NEXT], group = GRP_R, tooltip = "Same cycle only: the start and the end are in the same cycle (the same 90 minutes, 6 hours, day, week, month or year).\nCan cross into the next cycle: the end can also be in the next cycle, e.g. Thursday to the next Monday.")
+matchIn = input.string(M_QTR, "Silver / DXY reference", options = [M_QTR, M_CDL], group = GRP_R, tooltip = "Sequential SMTs.\nSame quarter: the other market's own highest swing high (lowest swing low) of the start quarter, or its highest high (lowest low) of that quarter when it has no swing there.\nSame candle ±1: the other market's highest high (lowest low) on gold's start candle and the candles right before and after it.")
+friIn   = input.string(F_IGN, "Friday (4H SMTs)", options = [F_IGN, F_JOIN], group = GRP_R, tooltip = "4H SMTs use Monday to Thursday as quarters.\nIgnore Friday: Friday is not part of any quarter, and a start that Friday takes out is cancelled.\nJoin Friday to Thursday: quarter 4 = Thursday + Friday.")
+
+GRP_T = "Timeframes (the chart's timeframe and higher are shown)"
+tf1In   = input.bool(true,  "1m SMT", group = GRP_T, tooltip = "22.5-minute quarters, 90-minute cycles")
+tf3In   = input.bool(false, "3m SMT", group = GRP_T, tooltip = "22.5-minute quarters, 90-minute cycles")
+tf5In   = input.bool(true,  "5m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles (18-00, 00-06, 06-12, 12-18 New York)")
+tf15In  = input.bool(true,  "15m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles")
+tf30In  = input.bool(false, "30m SMT", group = GRP_T, tooltip = "90-minute quarters, 6-hour cycles")
+tf60In  = input.bool(true,  "1H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles (the day starts at 18:00 New York)")
+tf120In = input.bool(false, "2H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles")
+tf240In = input.bool(true,  "4H SMT", group = GRP_T, tooltip = "Day quarters Monday to Thursday, week cycles")
+tf360In = input.bool(false, "6H SMT", group = GRP_T, tooltip = "6-hour quarters, day cycles")
+tfDIn   = input.bool(true,  "Daily SMT", group = GRP_T, tooltip = "Week quarters 1 to 4 of the month, month cycles")
+tfWIn   = input.bool(true,  "Weekly SMT", group = GRP_T, tooltip = "3-month quarters, year cycles")
+tfMIn   = input.bool(true,  "Monthly SMT", group = GRP_T, tooltip = "3-month quarters, year cycles")
+
+GRP_D = "Display"
+lblIn    = input.string(S_LONG, "Label style", options = [S_LONG, S_SHORT], group = GRP_D, tooltip = "Long tags: '4H SMT · bearish'. Short tags: '4H ▼'. Hover a label for its details.")
+dupIn    = input.string(D_FADE, "When a higher SMT uses the same swings", options = [D_FADE, D_KEEP, D_HIDE], group = GRP_D, tooltip = "Same swings: the same direction, and the lower SMT's start and end candles lie inside the higher SMT's start and end candles. The lower one usually appears first; when the higher one forms, the lower one is faded (dotted, tagged with the higher timeframe), kept as it is, or removed.")
+bearCol  = input.color(#F23645, "Chart timeframe: bearish", group = GRP_D)
+bullCol  = input.color(#089981, "Chart timeframe: bullish", group = GRP_D)
+htfCol   = input.color(#9598A1, "Higher timeframes", group = GRP_D)
+widthIn  = input.int(2, "Line width", minval = 1, maxval = 4, group = GRP_D)
+keepIn   = input.int(150, "Max SMTs on the chart", minval = 10, maxval = 240, group = GRP_D, tooltip = "When there are more, the timeframe with the most SMTs on the chart loses its oldest one, so the rarer higher-timeframe SMTs stay.")
+tblIn    = input.bool(true, "Info table", group = GRP_D)
+tblPosIn = input.string("Top Right", "Table position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group = GRP_D)
+
+GRP_A = "Alerts"
+alWhenIn = input.string(A_ALL, "Alert for", options = [A_ALL, A_CHART, A_HTF], group = GRP_A, tooltip = "Every shown timeframe: each new SMT.\nChart timeframe only: SMTs of the chart's own timeframe.\nOnly when a higher-timeframe SMT agrees: a new SMT while a higher shown timeframe has an active SMT in the same direction (active = price has not gone beyond its end high / low, and no newer SMT the other way on that timeframe).\nCreate one alert with the condition 'Any alert() function call'. The conditions Bearish SMT, Bullish SMT and Any SMT follow these settings too. An SMT that only repeats a higher one on the same swings sends no alert of its own (with Chart timeframe only it does, because the higher one sends none there).")
+alDirIn  = input.string(A_BOTH, "Alert direction", options = [A_BOTH, A_BEAR, A_BULL], group = GRP_A)
+
+// ═══ SETTINGS IN USE ═════════════════════════════════════════════════════════════════════
+bool   useSeq  = typeIn != T_NOR
+bool   useNor  = typeIn != T_SEQ
+bool   pm1     = matchIn == M_CDL
+int    cycN    = cycIn == Y_NEXT ? 1 : 0
+bool   rulB    = lenIn == R_AB or lenIn == R_ABC
+bool   rulC    = lenIn == R_AC or lenIn == R_ABC
+bool   friJn   = friIn == F_JOIN
+color  fadeCol = color.new(htfCol, 45)
+tblPos = tblPosIn == "Top Left" ? position.top_left : tblPosIn == "Bottom Right" ? position.bottom_right : tblPosIn == "Bottom Left" ? position.bottom_left : position.top_right
+
+// which market this chart is, and the one it is compared with
+f_tk(string s) =>
+    int p = str.pos(s, ":")
+    str.upper(na(p) ? s : str.substring(s, p + 1))
+string chTk  = str.upper(syminfo.ticker)
+bool   onDxy = chTk == f_tk(dxyIn) or str.contains(chTk, "DXY") or str.contains(chTk, "USDX") or chTk == "DX1!"
+bool   onSil = not onDxy and (chTk == f_tk(silvIn) or str.contains(chTk, "XAG") or str.contains(chTk, "SILVER") or (str.startswith(chTk, "SI") and str.contains(chTk, "!")))
+string symB  = onSil ? goldIn : cmpIn == C_DXY ? dxyIn : silvIn
+bool   invB  = not onSil and cmpIn == C_DXY
+string nmB   = onSil ? "Gold" : invB ? "DXY" : "Silver"
+string symA  = ticker.standard(syminfo.tickerid)
+
+// timeframe slots 0-11: 1m 3m 5m 15m 30m 1H 2H 4H 6H D W M, with their length in seconds (a month = 2628003 s, as in
+// timeframe.in_seconds). Shown = ticked and not below the chart's timeframe. The chart's length comes from
+// timeframe.multiplier and the timeframe.is* flags, so it and everything built from it stay simple values.
+int chSec = timeframe.isseconds ? timeframe.multiplier : timeframe.isminutes ? timeframe.multiplier * 60 : timeframe.isdaily ? timeframe.multiplier * 86400 : timeframe.isweekly ? timeframe.multiplier * 604800 : timeframe.ismonthly ? timeframe.multiplier * 2628003 : 1
+f_sh(bool on, int sec) => on and sec >= chSec
+bool sh0  = f_sh(tf1In, 60)
+bool sh1  = f_sh(tf3In, 180)
+bool sh2  = f_sh(tf5In, 300)
+bool sh3  = f_sh(tf15In, 900)
+bool sh4  = f_sh(tf30In, 1800)
+bool sh5  = f_sh(tf60In, 3600)
+bool sh6  = f_sh(tf120In, 7200)
+bool sh7  = f_sh(tf240In, 14400)
+bool sh8  = f_sh(tf360In, 21600)
+bool sh9  = f_sh(tfDIn, 86400)
+bool sh10 = f_sh(tfWIn, 604800)
+bool sh11 = f_sh(tfMIn, 2628003)
+var array<bool>   SHOWN = array.from(sh0, sh1, sh2, sh3, sh4, sh5, sh6, sh7, sh8, sh9, sh10, sh11)
+var array<int>    SEC   = array.from(60, 180, 300, 900, 1800, 3600, 7200, 14400, 21600, 86400, 604800, 2628003)
+var array<string> NML   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "Daily", "Weekly", "Monthly")
+var array<string> NMS   = array.from("1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "D", "W", "M")
+
+// quarter scheme of a slot: 0 = 22.5 min / 90 min, 1 = 90 min / 6 h, 2 = 6 h / day, 3 = day / week,
+// 4 = week of the month / month, 5 = 3 months / year
+f_sch(int sl) => sl <= 1 ? 0 : sl <= 4 ? 1 : sl == 7 ? 3 : sl <= 8 ? 2 : sl == 9 ? 4 : 5
+// candles calculated before the chart's first candle (two cycles and a margin)
+f_lb(int sl) => sl == 0 ? 300 : sl == 1 ? 150 : sl == 2 ? 250 : sl == 3 ? 100 : sl == 4 ? 60 : sl == 5 ? 100 : sl == 6 ? 60 : sl == 7 ? 100 : sl == 8 ? 40 : sl == 9 ? 80 : sl == 10 ? 160 : 60
+
+// ═══ TYPES ═══════════════════════════════════════════════════════════════════════════════
+// a possible SMT start, waiting for the first candle that takes it out
+type Cand
+    float lvl
+    int   sT
+    int   sTC
+    int   sN
+    int   qo
+    int   co
+    float bRef
+    float bAft
+
+// a drawn SMT (up: the highest timeframe of a higher SMT on the same swings, -1 = none)
+type Smt
+    int    sl
+    int    dir
+    int    sT
+    int    sTC
+    int    eT
+    int    eTC
+    line   ln
+    label  lb
+    string txt
+    int    up = -1
+
+// ═══ ENGINE (runs on each SMT timeframe's own candles) ═══════════════════════════════════
+f_mx(float a, float b) => na(a) ? b : na(b) ? a : math.max(a, b)
+f_mn(float a, float b) => na(a) ? b : na(b) ? a : math.min(a, b)
+
+// [cycle id, quarter 0-3 (-1 = in no quarter)] of the candle that opens at t
+f_qk(int sch, int t) =>
+    int ts  = t + 25200000
+    int yy  = year(ts, TZ)
+    int mo  = month(ts, TZ)
+    int dd  = dayofmonth(ts, TZ)
+    int dn  = math.floor(timestamp("UTC", yy, mo, dd, 0, 0) / 86400000)
+    int wd  = (dn + 3) % 7
+    int hh  = hour(t, TZ)
+    int mi  = minute(t, TZ)
+    int blk = hh >= 17 ? 0 : hh < 6 ? 1 : hh < 12 ? 2 : 3
+    int m6  = blk == 0 ? (hh >= 18 ? (hh - 18) * 60 + mi : 0) : (hh - (blk == 1 ? 0 : blk == 2 ? 6 : 12)) * 60 + mi
+    int i90 = math.min(3, math.floor(m6 / 90))
+    int ck  = 0
+    int qi  = 0
+    if sch == 0
+        ck := (dn * 4 + blk) * 4 + i90
+        qi := math.min(3, math.floor((m6 - i90 * 90) * 2 / 45))
+    else if sch == 1
+        ck := dn * 4 + blk
+        qi := i90
+    else if sch == 2
+        ck := dn
+        qi := blk
+    else if sch == 3
+        ck := math.floor((dn + 3) / 7)
+        qi := wd <= 3 ? wd : wd == 4 and friJn ? 3 : -1
+    else if sch == 4
+        int d1 = dn - dd + 1
+        int w1 = (d1 + 3) % 7
+        int fw = d1 + (w1 == 5 ? 2 : w1 == 6 ? 1 : 0)
+        ck := yy * 12 + mo - 1
+        qi := math.min(3, math.floor((dn + 3) / 7) - math.floor((fw + 3) / 7))
+    else
+        ck := yy
+        qi := math.floor((mo - 1) / 3)
+    [ck, qi]
+
+// the other market around gold's swing candle: the highest of the candle before, the swing candle and the candle
+// after, and its highest high after that candle so far
+f_pm(float p2, float p1, float p0) =>
+    float r   = f_mx(f_mx(p2, p1), p0)
+    float aft = na
+    if not na(r)
+        if not na(p2) and p2 == r
+            aft := f_mx(p1, p0)
+        else if not na(p1) and p1 == r
+            aft := p0
+    [r, aft]
+
+// Runs on the other market's 1-hour candles for the Daily, Weekly and Monthly slots: its highest high and lowest low since
+// the start of the current trading day / week / month (New York), and that period's key (other slots: sl = -1, unused).
+// The first period of its history may be incomplete, so that one gives no key.
+f_brun(int sl) =>
+    var int   pk = na
+    var float rh = na
+    var float rl = na
+    var bool  ok = false
+    if sl >= 9
+        [bk, bq] = f_qk(sl == 9 ? 2 : sl == 10 ? 3 : 4, time)
+        if na(pk) or bk != pk
+            ok := not na(pk)
+            pk := bk
+            rh := high
+            rl := low
+        else
+            rh := math.max(rh, high)
+            rl := math.min(rl, low)
+    [time, rh, rl, ok ? pk : na]
+
+// the other market's 1-hour candles that open inside the gold candle [a, b): highest high, lowest low
+f_in(int t, int a, int b) => not na(t) and t >= a and t < b
+f_agg6(int a, int b, int u0, float h0, float l0, int u1, float h1, float l1, int u2, float h2, float l2, int u3, float h3, float l3, int u4, float h4, float l4, int u5, float h5, float l5) =>
+    float mx = na
+    float mn = na
+    if f_in(u0, a, b)
+        mx := f_mx(mx, h0)
+        mn := f_mn(mn, l0)
+    if f_in(u1, a, b)
+        mx := f_mx(mx, h1)
+        mn := f_mn(mn, l1)
+    if f_in(u2, a, b)
+        mx := f_mx(mx, h2)
+        mn := f_mn(mn, l2)
+    if f_in(u3, a, b)
+        mx := f_mx(mx, h3)
+        mn := f_mn(mn, l3)
+    if f_in(u4, a, b)
+        mx := f_mx(mx, h4)
+        mn := f_mn(mn, l4)
+    if f_in(u5, a, b)
+        mx := f_mx(mx, h5)
+        mn := f_mn(mn, l5)
+    [mx, mn]
+
+// One direction of one timeframe. aX / bX: this candle's high of gold / of the other market, turned so that higher
+// always means further in the SMT's direction (lows are negated for bullish SMTs, DXY is flipped).
+// Returns the SMT that ends on this candle: [found, start time, start close time, start level, other level, kind]
+f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
+    var float a1  = na
+    var float a2  = na
+    var float b1  = na
+    var float b2  = na
+    var int   t1  = na
+    var int   tc1 = na
+    var bool  x1  = true
+    var int   q1  = na
+    var int   c1  = na
+    var int   cq  = na
+    var int   cc  = na
+    var float qP  = na
+    var int   qT  = na
+    var int   qTC = na
+    var int   qN  = na
+    var bool  qBr = false
+    var float qbP = na
+    var float qbA = na
+    var float qmP = na
+    var float qmA = na
+    var float qpR = na
+    var float qpA = na
+    var array<Cand> seqC = array.new<Cand>()
+    var array<Cand> norC = array.new<Cand>()
+    bool  hit = false
+    int   hT  = na
+    int   hTC = na
+    float hP  = na
+    float hB  = na
+    int   hK  = 0
+    // 1. the previous candle is a swing high when it is above the candle before it and this candle
+    bool  sw  = not x1 and not na(a1) and not na(a2) and a1 > a2 and a1 > aX
+    float pmR = na
+    float pmA = na
+    if sw
+        [r3, a3] = f_pm(b2, b1, bX)
+        pmR := r3
+        pmA := a3
+    if useSeq and not na(cq) and q1 == cq
+        if sw and (na(qP) or a1 > qP)
+            qP  := a1
+            qT  := t1
+            qTC := tc1
+            qN  := n - 1
+            qBr := false
+            qpR := pmR
+            qpA := pmA
+        if not x1 and not na(b2) and not na(b1) and not na(bX) and b1 > b2 and b1 > bX and (na(qbP) or b1 > qbP)
+            qbP := b1
+            qbA := na
+    if useNor and sw
+        array.push(norC, Cand.new(a1, t1, tc1, n - 1, q1, c1, pmR, pmA))
+        if array.size(norC) > 20
+            array.shift(norC)
+    // 2. a candle of a new quarter (or of no quarter) closes the tracked quarter: its best swing becomes a start
+    if useSeq and (exc or na(cq) or qo != cq)
+        if not na(cq) and not na(qP) and not qBr
+            float bR = pm1 ? qpR : not na(qbP) ? qbP : qmP
+            float bA = pm1 ? qpA : not na(qbP) ? qbA : qmA
+            array.push(seqC, Cand.new(qP, qT, qTC, qN, cq, cc, bR, bA))
+            if array.size(seqC) > 8
+                array.shift(seqC)
+        cq  := exc ? na : qo
+        cc  := exc ? na : co
+        qP  := na
+        qT  := na
+        qTC := na
+        qN  := na
+        qBr := false
+        qbP := na
+        qbA := na
+        qmP := na
+        qmA := na
+        qpR := na
+        qpA := na
+    // 3. this candle inside the tracked quarter
+    if useSeq and not exc and not na(cq)
+        if not na(qP) and aX > qP
+            qBr := true
+        if not na(bX)
+            if not na(qbP)
+                qbA := f_mx(qbA, bX)
+            if na(qmP) or bX > qmP
+                qmP := bX
+                qmA := na
+            else
+                qmA := f_mx(qmA, bX)
+            if not na(qpR)
+                qpA := f_mx(qpA, bX)
+    // 4. sequential starts: expire, or end on the first candle that goes above the start
+    int ns = array.size(seqC)
+    if ns > 0
+        for i = ns - 1 to 0
+            Cand c = array.get(seqC, i)
+            bool gone = co - c.co > cycN or (rulB and qo - c.qo > 1) or (rulC and n - c.sN + 1 > maxCIn)
+            if not gone
+                c.bAft := f_mx(c.bAft, bX)
+                if aX > c.lvl
+                    gone := true
+                    if not exc and n - c.sN >= 2 and not na(c.bRef) and (na(c.bAft) or c.bAft <= c.bRef) and (not hit or c.lvl > hP)
+                        hit := true
+                        hT  := c.sT
+                        hTC := c.sTC
+                        hP  := c.lvl
+                        hB  := c.bRef
+                        hK  := 0
+            if gone
+                array.remove(seqC, i)
+    // 5. normal starts: the same, the end may be in the start's quarter
+    int nn = array.size(norC)
+    if nn > 0
+        for i = nn - 1 to 0
+            Cand c = array.get(norC, i)
+            bool gone = co - c.co > cycN or (rulB and qo - c.qo > 1) or (rulC and n - c.sN + 1 > maxCIn)
+            if not gone
+                c.bAft := f_mx(c.bAft, bX)
+                if aX > c.lvl
+                    gone := true
+                    if not exc and n - c.sN >= 2 and not na(c.bRef) and (na(c.bAft) or c.bAft <= c.bRef) and (not hit or c.lvl > hP)
+                        hit := true
+                        hT  := c.sT
+                        hTC := c.sTC
+                        hP  := c.lvl
+                        hB  := c.bRef
+                        hK  := 1
+            if gone
+                array.remove(norC, i)
+    // remember this candle
+    a2  := a1
+    a1  := aX
+    b2  := b1
+    b1  := bX
+    t1  := t
+    tc1 := tc
+    x1  := exc
+    q1  := qo
+    c1  := co
+    [hit, hT, hTC, hP, hB, hK]
+
+// The SMT engine of one timeframe slot, evaluated by request.security on that timeframe's candles.
+// Returns the latest bearish and bullish SMT as known at the previous candle's close (one candle back), and the
+// number of candles that had data from the other market.
+f_tf(simple int sl, simple string tfS, simple int sec, simple bool on) =>
+    bool   hAgg = sl >= 6 and sl <= 8
+    bool   pAgg = sl >= 9
+    string tfB  = on ? (hAgg ? "60" : tfS) : timeframe.period
+    [u0, h0, l0, u1, h1, l1, u2, h2, l2, u3, h3, l3, u4, h4, l4, u5, h5, l5] = request.security(symB, tfB, [time, high, low, time[1], high[1], low[1], time[2], high[2], low[2], time[3], high[3], low[3], time[4], high[4], low[4], time[5], high[5], low[5]], lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    [rT, rH, rL, rK] = request.security(symB, on and pAgg ? "60" : tfB, f_brun(on and pAgg ? sl : -1), lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    var int   n     = 0
+    var int   bCnt  = 0
+    var int   qo    = 0
+    var int   co    = 0
+    var int   lCk   = na
+    var int   lQi   = na
+    var int   cBe   = 0
+    var int   sTBe  = na
+    var int   sCBe  = na
+    var float sPBe  = na
+    var int   eTBe  = na
+    var int   eCBe  = na
+    var float ePBe  = na
+    var float bRBe  = na
+    var int   kBe   = 0
+    var int   cBu   = 0
+    var int   sTBu  = na
+    var int   sCBu  = na
+    var float sPBu  = na
+    var int   eTBu  = na
+    var int   eCBu  = na
+    var float ePBu  = na
+    var float bRBu  = na
+    var int   kBu   = 0
+    // outputs: the state after the previous candle (the chart reads them with lookahead_on)
+    int   oCBe = cBe
+    int   oTBe = sTBe
+    int   oSBe = sCBe
+    float oPBe = sPBe
+    int   oEBe = eTBe
+    int   oFBe = eCBe
+    float oQBe = ePBe
+    float oRBe = bRBe
+    int   oKBe = kBe
+    int   oCBu = cBu
+    int   oTBu = sTBu
+    int   oSBu = sCBu
+    float oPBu = sPBu
+    int   oEBu = eTBu
+    int   oFBu = eCBu
+    float oQBu = ePBu
+    float oRBu = bRBu
+    int   oKBu = kBu
+    int   oBC  = bCnt
+    // (a timeframe that is not shown is calculated on one candle only, see calc_bars_count)
+    n += 1
+    int tc = na(time_close) ? time + sec * 1000 : time_close
+    // the other market's candle: its candle on the same timeframe when that one opens inside this candle; 2H, 4H, 6H:
+    // its 1-hour candles inside this candle (not until six of them exist: the first ones may be incomplete); Daily,
+    // Weekly, Monthly whose candles open at other hours: its 1-hour candles of the same trading day / week / month.
+    // Otherwise none (the candle has no data from the other market).
+    [aH, aL] = f_agg6(time, tc, u0, h0, l0, u1, h1, l1, u2, h2, l2, u3, h3, l3, u4, h4, l4, u5, h5, l5)
+    bool runOk = false
+    if pAgg and f_in(rT, time, tc) and not na(rK)
+        [gk, gq] = f_qk(sl == 9 ? 2 : sl == 10 ? 3 : 4, time)
+        runOk := rK == gk
+    bool  sameOk = f_in(u0, time, tc)
+    float bH     = hAgg ? (na(u5) ? na : aH) : sameOk ? h0 : runOk ? rH : na
+    float bL     = hAgg ? (na(u5) ? na : aL) : sameOk ? l0 : runOk ? rL : na
+    if not na(bH)
+        bCnt += 1
+    // quarter and cycle numbers (they count up; a candle in no quarter keeps the last ones)
+    [ck, qi] = f_qk(f_sch(sl), time)
+    bool exc = qi < 0
+    if not exc and (na(lCk) or ck != lCk or qi != lQi)
+        if na(lCk) or ck != lCk
+            co += 1
+        qo += 1
+        lCk := ck
+        lQi := qi
+    [hitE, tE, cE, pE, rE, kE] = f_dir(n, time, tc, high, invB ? -bL : bH, qo, co, exc)
+    [hitU, tU, cU, pU, rU, kU] = f_dir(n, time, tc, -low, invB ? bH : -bL, qo, co, exc)
+    if hitE
+        cBe  += 1
+        sTBe := tE
+        sCBe := cE
+        sPBe := pE
+        eTBe := time
+        eCBe := tc
+        ePBe := high
+        bRBe := invB ? -rE : rE
+        kBe  := kE
+    if hitU
+        cBu  += 1
+        sTBu := tU
+        sCBu := cU
+        sPBu := -pU
+        eTBu := time
+        eCBu := tc
+        ePBu := low
+        bRBu := invB ? rU : -rU
+        kBu  := kU
+    [oCBe, oTBe, oSBe, oPBe, oEBe, oFBe, oQBe, oRBe, oKBe, oCBu, oTBu, oSBu, oPBu, oEBu, oFBu, oQBu, oRBu, oKBu, oBC]
+
+// ═══ CHART SIDE ══════════════════════════════════════════════════════════════════════════
+var array<int>    lastCnt = array.new<int>(24, 0)
+var array<bool>   actOn   = array.new<bool>(24, false)
+var array<float>  actP    = array.new<float>(24, na)
+var array<int>    lastDir = array.new<int>(12, -1)
+var array<int>    lastEnd = array.new<int>(12, na)
+var array<int>    bSeen   = array.new<int>(12, 0)
+var array<Smt>    recs    = array.new<Smt>()
+var array<int>    perSl   = array.new<int>(12, 0)
+var array<string> alMsg   = array.new<string>()
+var array<bool>   alFlag  = array.new<bool>(2, false)
+var array<int>    cT      = array.new<int>()
+var array<float>  cH      = array.new<float>()
+var array<float>  cL      = array.new<float>()
+
+// chart candle (its open time) with the highest high (lowest low) of the chart candles that open in [a, b)
+f_find(int a, int b, bool hi) =>
+    int nb = array.size(cT)
+    int lo = 0
+    int up = nb
+    while lo < up
+        int md = math.floor((lo + up) / 2)
+        if array.get(cT, md) < a
+            lo := md + 1
+        else
+            up := md
+    int   best = na
+    float bv   = na
+    int   i    = lo
+    while i < nb and not na(b) and array.get(cT, i) < b
+        float v = hi ? array.get(cH, i) : array.get(cL, i)
+        if na(bv) or (hi ? v > bv : v < bv)
+            bv   := v
+            best := array.get(cT, i)
+        i += 1
+    best
+
+f_txt(int sl, bool bear, int kd, bool isCh) =>
+    bool   shortT = lblIn == S_SHORT
+    string tg     = kd == 1 and typeIn == T_BOTH ? (shortT ? " N" : " (normal)") : ""
+    shortT ? array.get(NMS, sl) + tg + (bear ? " ▼" : " ▲") : array.get(NML, sl) + " SMT" + tg + (isCh ? "" : bear ? " · bearish" : " · bullish")
+
+// a lower SMT that repeats a higher one on the same swings: dotted, grey, tagged with the highest such timeframe (r.up).
+// Setting the same style again changes nothing, so this is safe to repeat on every tick of a live candle.
+f_fade(Smt r) =>
+    if not na(r.ln)
+        line.set_style(r.ln, line.style_dotted)
+        line.set_width(r.ln, 1)
+        line.set_color(r.ln, fadeCol)
+    if not na(r.lb)
+        label.set_text(r.lb, r.txt + " (→ " + array.get(NMS, r.up) + ")")
+        label.set_textcolor(r.lb, fadeCol)
+        label.set_color(r.lb, color.new(fadeCol, 90))
+    true
+
+f_del(Smt r) =>
+    if not na(r.ln)
+        line.delete(r.ln)
+    if not na(r.lb)
+        label.delete(r.lb)
+    true
+
+f_draw(int sl, int dir, int sT, int sTC, float sP, int eT, int eTC, float eP, float bR, int kd) =>
+    bool   bear = dir == 0
+    bool   isCh = array.get(SEC, sl) == chSec
+    string tx   = f_txt(sl, bear, kd, isCh)
+    // same swings as a higher SMT (this SMT's start and end candles lie inside that one's)? hiSl = the highest such
+    // timeframe, counting the ones that higher SMT itself repeats
+    int hiSl = -1
+    int nr   = array.size(recs)
+    if nr > 0
+        for i = 0 to nr - 1
+            Smt r = array.get(recs, i)
+            if r.dir == dir and r.sl > sl and sT >= r.sT and sT < r.sTC and eT >= r.eT and eT < r.eTC
+                hiSl := math.max(hiSl, r.sl, r.up)
+    // lower SMTs on the same swings as this one: fade them or remove them
+    if dupIn != D_KEEP and nr > 0
+        int top = math.max(sl, hiSl)
+        for i = nr - 1 to 0
+            Smt r = array.get(recs, i)
+            if r.dir == dir and r.sl < sl and r.sT >= sT and r.sT < sTC and r.eT >= eT and r.eT < eTC
+                if dupIn == D_HIDE
+                    f_del(r)
+                    array.remove(recs, i)
+                    array.set(perSl, r.sl, array.get(perSl, r.sl) - 1)
+                else
+                    r.up := math.max(r.up, top)
+                    f_fade(r)
+    // draw it (unless it repeats a higher SMT and repeats are hidden)
+    if hiSl < 0 or dupIn != D_HIDE
+        int    sX = f_find(sT, sTC, bear)
+        int    eX = f_find(eT, eTC, bear)
+        color  lc = isCh ? (bear ? bearCol : bullCol) : htfCol
+        string tp = array.get(NML, sl) + " SMT · " + (bear ? "bearish" : "bullish") + (kd == 1 ? " · normal" : " · sequential") + "\nStart " + str.format_time(sT, "dd MMM yyyy HH:mm", TZ) + " · " + str.tostring(sP, format.mintick) + "\nEnd " + str.format_time(eT, "dd MMM yyyy HH:mm", TZ) + " · " + str.tostring(eP, format.mintick) + "\n" + nmB + (bear != invB ? " high" : " low") + " held at " + str.tostring(bR, "#.#####") + "\n(candle open times, New York)"
+        line   ln = line.new(na(sX) ? sT : sX, sP, na(eX) ? eT : eX, eP, xloc = xloc.bar_time, color = lc, style = isCh ? line.style_solid : line.style_dashed, width = widthIn)
+        label  lb = label.new(na(eX) ? eT : eX, eP, tx, xloc = xloc.bar_time, yloc = yloc.price, color = color.new(lc, 82), style = bear ? label.style_label_down : label.style_label_up, textcolor = lc, size = size.small, tooltip = tp)
+        Smt    nw = Smt.new(sl, dir, sT, sTC, eT, eTC, ln, lb, tx, dupIn == D_KEEP ? -1 : hiSl)
+        if nw.up >= 0
+            f_fade(nw)
+        array.push(recs, nw)
+        array.set(perSl, sl, array.get(perSl, sl) + 1)
+        // too many: the timeframe with the most SMTs on the chart loses its oldest one (on a tie, the lower timeframe)
+        if array.size(recs) > keepIn
+            int bz = 0
+            for j = 1 to 11
+                if array.get(perSl, j) > array.get(perSl, bz)
+                    bz := j
+            int nq = array.size(recs)
+            for i = 0 to nq - 1
+                Smt q = array.get(recs, i)
+                if q.sl == bz
+                    f_del(q)
+                    array.remove(recs, i)
+                    array.set(perSl, bz, array.get(perSl, bz) - 1)
+                    break
+    // alerts, active SMTs and the table
+    bool agree = false
+    if sl < 11
+        for j = sl + 1 to 11
+            if array.get(SHOWN, j) and array.get(actOn, j * 2 + dir)
+                agree := true
+    array.set(actOn, sl * 2 + dir, true)
+    array.set(actP, sl * 2 + dir, eP)
+    array.set(actOn, sl * 2 + 1 - dir, false)
+    array.set(lastDir, sl, dir)
+    array.set(lastEnd, sl, eT)
+    bool dirOk  = alDirIn == A_BOTH or (alDirIn == A_BEAR) == bear
+    bool whenOk = alWhenIn == A_ALL or (alWhenIn == A_CHART and isCh) or (alWhenIn == A_HTF and agree)
+    if dirOk and whenOk and (hiSl < 0 or alWhenIn == A_CHART)
+        array.push(alMsg, syminfo.ticker + " " + array.get(NML, sl) + " SMT " + (bear ? "bearish" : "bullish") + (kd == 1 ? " (normal)" : "") + ": " + str.tostring(sP, format.mintick) + " → " + str.tostring(eP, format.mintick))
+        array.set(alFlag, dir, true)
+    true
+
+// a new SMT count from a slot: draw its latest SMT (nothing is drawn on the first chart candle)
+f_take(int sl, int dir, int cnt, int sT, int sTC, float sP, int eT, int eTC, float eP, float bR, int kd) =>
+    int k    = sl * 2 + dir
+    int last = array.get(lastCnt, k)
+    if not na(cnt) and cnt != last
+        array.set(lastCnt, k, cnt)
+        if bar_index > 0 and cnt > last and not na(sT) and not na(eT) and not na(sP) and not na(eP)
+            f_draw(sl, dir, sT, sTC, sP, eT, eTC, eP, bR, kd)
+    true
+
+// one timeframe slot: run its engine on its own candles (enough of them to cover 100,000 chart candles), then draw what
+// is new (nothing on a DXY chart)
+f_slot(simple int sl, simple string tfS, simple int sec, simple bool sh) =>
+    int need = sh ? math.min(100000, math.ceil(100000.0 * chSec / sec) + f_lb(sl)) : 1
+    [c1, t1, d1, p1, t2, d2, p2, r1, k1, c3, t3, d3, p3, t4, d4, p4, r3, k3, bs] = request.security(symA, sh ? tfS : timeframe.period, f_tf(sl, tfS, sec, sh), lookahead = barmerge.lookahead_on, calc_bars_count = need)
+    if sh and not onDxy
+        f_take(sl, 0, c1, t1, d1, p1, t2, d2, p2, r1, k1)
+        f_take(sl, 1, c3, t3, d3, p3, t4, d4, p4, r3, k3)
+        array.set(bSeen, sl, na(bs) ? 0 : bs)
+    true
+
+// ═══ RUN ═════════════════════════════════════════════════════════════════════════════════
+array.clear(alMsg)
+array.fill(alFlag, false)
+array.push(cT, time)
+array.push(cH, high)
+array.push(cL, low)
+if array.size(cT) > 90000
+    array.shift(cT)
+    array.shift(cH)
+    array.shift(cL)
+
+// highest timeframe first, so a lower SMT on the same swings can see the higher one
+f_slot(11, "M", 2628003, sh11)
+f_slot(10, "W", 604800, sh10)
+f_slot(9, "D", 86400, sh9)
+f_slot(8, "360", 21600, sh8)
+f_slot(7, "240", 14400, sh7)
+f_slot(6, "120", 7200, sh6)
+f_slot(5, "60", 3600, sh5)
+f_slot(4, "30", 1800, sh4)
+f_slot(3, "15", 900, sh3)
+f_slot(2, "5", 300, sh2)
+f_slot(1, "3", 180, sh1)
+f_slot(0, "1", 60, sh0)
+
+// an SMT stops being active when price goes beyond its end high (bearish) or end low (bullish)
+for ki = 0 to 23
+    if array.get(actOn, ki)
+        float lvP = array.get(actP, ki)
+        if (ki % 2 == 0 and high > lvP) or (ki % 2 == 1 and low < lvP)
+            array.set(actOn, ki, false)
+
+// ═══ ALERTS ══════════════════════════════════════════════════════════════════════════════
+if array.size(alMsg) > 0
+    alert(array.join(alMsg, "\n"), alert.freq_once_per_bar)
+alertcondition(array.get(alFlag, 0), "Bearish SMT", "Quarterly SMT: new bearish SMT on {{ticker}} ({{interval}})")
+alertcondition(array.get(alFlag, 1), "Bullish SMT", "Quarterly SMT: new bullish SMT on {{ticker}} ({{interval}})")
+alertcondition(array.get(alFlag, 0) or array.get(alFlag, 1), "Any SMT", "Quarterly SMT: new SMT on {{ticker}} ({{interval}})")
+
+// ═══ TABLE ═══════════════════════════════════════════════════════════════════════════════
+var table tb = na
+f_cell(int c, int r, string s, color col) =>
+    table.cell(tb, c, r, s, text_color = col, text_size = size.small, text_halign = text.align_left)
+    true
+
+if tblIn and barstate.islast
+    if na(tb)
+        tb := table.new(tblPos, 2, 16, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 70), border_width = 1, frame_color = color.new(color.gray, 50), frame_width = 1)
+    table.clear(tb, 0, 0, 1, 15)
+    f_cell(0, 0, "Quarterly SMT", color.white)
+    if onDxy
+        f_cell(1, 0, "DXY chart", color.white)
+        f_cell(0, 1, "Nothing drawn", color.orange)
+        f_cell(1, 1, "the dollar is only used for comparison", color.orange)
+    else
+        f_cell(1, 0, syminfo.ticker + " vs " + f_tk(symB) + (invB ? " (inverted)" : ""), color.white)
+        int row  = 1
+        int seen = 0
+        for s = 11 to 0
+            if array.get(SHOWN, s)
+                int    dr  = array.get(lastDir, s)
+                string txt = "-"
+                color  col = color.gray
+                if dr >= 0
+                    bool act = array.get(actOn, s * 2 + dr)
+                    txt := (dr == 0 ? "▼ bearish" : "▲ bullish") + " · " + str.format_time(array.get(lastEnd, s), "dd MMM HH:mm", TZ) + (act ? " · active" : "")
+                    col := array.get(SEC, s) == chSec ? (dr == 0 ? bearCol : bullCol) : color.silver
+                f_cell(0, row, array.get(NML, s), color.white)
+                f_cell(1, row, txt, col)
+                seen += array.get(bSeen, s)
+                row  += 1
+        if row == 1
+            f_cell(0, row, "No timeframe", color.orange)
+            f_cell(1, row, "tick one at or above the chart's timeframe", color.orange)
+        else if seen == 0 and bar_index > 100
+            f_cell(0, row, "No data", color.orange)
+            f_cell(1, row, "for " + symB + ": check the symbol in the settings", color.orange)

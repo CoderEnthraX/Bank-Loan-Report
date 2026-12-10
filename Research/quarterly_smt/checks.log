@@ -1,0 +1,64 @@
+# Quarterly SMT checks: final results (gold 1-minute data 2021-2026, Research/inputs/GOLD_M1_2021_01_04_to_2026_10_02.zip)
+
+## Quarters (run_checks.py qk)
+qk: 2143880 timestamps (2037975 data minutes + 203700 edge minutes)
+  scheme 0 friday-join=False: 0 mismatches, 26971 cycles
+  scheme 1 friday-join=False: 0 mismatches, 6792 cycles
+  scheme 2 friday-join=False: 0 mismatches, 1721 cycles
+  scheme 3 friday-join=False: 0 mismatches, 330 cycles
+  scheme 3 friday-join=True: 0 mismatches, 330 cycles
+  scheme 4 friday-join=False: 0 mismatches, 84 cycles
+  scheme 5 friday-join=False: 0 mismatches, 7 cycles
+qk RESULT: PASS (0 mismatches)
+
+## Engine, 1m to 1H (run_checks.py engine 0,1,2 quick and 3,4,5 full)
+[1m] engine slot 0 (200000 candles): 72 setting runs, 1073187 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [267s] PASS
+    other-market source per candle: silver/same-tf: none 567, same 199433; dxy/same-tf: none 602, same 199398
+[3m] engine slot 1 (150018 candles): 72 setting runs, 880496 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [225s] PASS
+    other-market source per candle: silver/same-tf: none 440, same 149578; dxy/same-tf: none 20, same 149998
+[5m] engine slot 2 (220111 candles): 72 setting runs, 1235477 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [324s] PASS
+    other-market source per candle: silver/same-tf: none 264, same 219847; dxy/same-tf: none 12, same 220099
+[15m] engine slot 3 (135898 candles): 144 setting runs, 1531251 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [403s] PASS
+    other-market source per candle: silver/same-tf: none 180, same 135718; dxy/same-tf: none 88, same 135810
+[30m] engine slot 4 (67964 candles): 144 setting runs, 713353 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [198s] PASS
+    other-market source per candle: silver/same-tf: none 90, same 67874; dxy/same-tf: none 44, same 67920
+[1H] engine slot 5 (34001 candles): 144 setting runs, 368644 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value  [119s] PASS
+    other-market source per candle: silver/same-tf: none 45, same 33956; dxy/same-tf: none 22, same 33979
+
+## Engine, 2H to Monthly (run_checks.py engine 6,7,8,9,10,11 full)
+engine slot 11 (70 candles): 288 setting runs, 840 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (2 left out on purpose at the start of its 1-hour history)  [13s] PASS
+    other-market source per candle: silver/aligned: same 70; silver/shifted+2h: none 1, run 69; dxy/aligned: same 70; dxy/shifted+2h: none 1, run 69
+engine slot 10 (300 candles): 288 setting runs, 3932 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (2 left out on purpose at the start of its 1-hour history)  [11s] PASS
+    other-market source per candle: silver/aligned: same 300; silver/shifted+2h: none 1, run 299; dxy/aligned: same 300; dxy/shifted+2h: none 1, run 299
+engine slot 9 (1485 candles): 288 setting runs, 27976 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (2 left out on purpose at the start of its 1-hour history)  [17s] PASS
+    other-market source per candle: silver/aligned: same 1485; silver/shifted+2h: none 1, run 1484; dxy/aligned: same 1485; dxy/shifted+2h: none 1, run 1484
+engine slot 8 (5938 candles): 144 setting runs, 19835 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (0 left out on purpose at the start of its 1-hour history)  [26s] PASS
+    other-market source per candle: silver/1h-agg: agg 5938; dxy/1h-agg: agg 5938
+engine slot 7 (8881 candles): 288 setting runs, 149682 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (2 left out on purpose at the start of its 1-hour history)  [59s] PASS
+    other-market source per candle: silver/1h-agg: agg 8881; dxy/1h-agg: agg 8881
+engine slot 6 (17736 candles): 144 setting runs, 176046 SMTs, 0 differences vs brute force, 0 differences from the 20-start cap, 0 candles where the other market's value differs from its true value (4 left out on purpose at the start of its 1-hour history)  [55s] PASS
+    other-market source per candle: silver/1h-agg: agg 17736; dxy/1h-agg: agg 17736
+
+## Chart side (chart_sim.py)
+>> chart_sim 2 fade all
+chart 5m Sequential/same dup=fade alerts=all: 8281 chart candles, SMTs 301 {'5m': 151, '15m': 109, '1H': 36, '4H': 4, 'D': 1, 'W': 0, 'M': 0}, repeats of a higher one at birth 26, faded 95, hidden 0, tags below the chain top 0, alerts 275, early 0, wrong line ends 0, fallback ends 3, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 2 hide htf
+chart 5m Sequential/same dup=hide alerts=htf: 8281 chart candles, SMTs 301 {'5m': 151, '15m': 109, '1H': 36, '4H': 4, 'D': 1, 'W': 0, 'M': 0}, repeats of a higher one at birth 26, faded 0, hidden 95, tags below the chain top 0, alerts 43, early 0, wrong line ends 0, fallback ends 3, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 2 keep chart
+chart 5m Sequential/same dup=keep alerts=chart: 8281 chart candles, SMTs 301 {'5m': 151, '15m': 109, '1H': 36, '4H': 4, 'D': 1, 'W': 0, 'M': 0}, repeats of a higher one at birth 26, faded 0, hidden 0, tags below the chain top 0, alerts 151, early 0, wrong line ends 0, fallback ends 3, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 3 fade htf Both next
+chart 15m Both/next dup=fade alerts=htf: 24846 chart candles, SMTs 4652 {'15m': 3544, '1H': 917, '4H': 149, 'D': 33, 'W': 7, 'M': 2}, repeats of a higher one at birth 119, faded 621, hidden 0, tags below the chain top 0, alerts 1704, early 0, wrong line ends 0, fallback ends 8, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 5 fade all Normal next
+chart 1H Normal/next dup=fade alerts=all: 6217 chart candles, SMTs 1021 {'1H': 844, '4H': 138, 'D': 30, 'W': 7, 'M': 2}, repeats of a higher one at birth 18, faded 84, hidden 0, tags below the chain top 0, alerts 1003, early 0, wrong line ends 0, fallback ends 4, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 3 fade chart Both next allon
+chart 15m Both/next dup=fade alerts=chart: 24846 chart candles, SMTs 6778 {'15m': 3544, '30m': 1603, '1H': 917, '2H': 415, '4H': 149, '6H': 108, 'D': 33, 'W': 7, 'M': 2}, repeats of a higher one at birth 1069, faded 2561, hidden 0, tags below the chain top 1, alerts 3544, early 0, wrong line ends 0, fallback ends 12, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 2 hide all Sequential same allon
+chart 5m Sequential/same dup=hide alerts=all: 8281 chart candles, SMTs 380 {'5m': 151, '15m': 109, '30m': 53, '1H': 36, '2H': 26, '4H': 4, '6H': 0, 'D': 1, 'W': 0, 'M': 0}, repeats of a higher one at birth 58, faded 0, hidden 170, tags below the chain top 0, alerts 322, early 0, wrong line ends 0, fallback ends 5, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 5 hide htf Both same allon
+chart 1H Both/same dup=hide alerts=htf: 6217 chart candles, SMTs 1138 {'1H': 683, '2H': 265, '4H': 135, '6H': 23, 'D': 24, 'W': 6, 'M': 2}, repeats of a higher one at birth 114, faded 0, hidden 311, tags below the chain top 0, alerts 399, early 0, wrong line ends 0, fallback ends 5, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 9 fade all Sequential same allon
+chart D Sequential/same dup=fade alerts=all: 272 chart candles, SMTs 14 {'D': 11, 'W': 2, 'M': 1}, repeats of a higher one at birth 0, faded 1, hidden 0, tags below the chain top 0, alerts 14, early 0, wrong line ends 0, fallback ends 0, same-swing errors 0, alert errors 0 -> PASS
+>> chart_sim 0 fade all keep150
+eviction run keepIn=150: records 150, per timeframe {'1m': 36, '5m': 36, '15m': 37, '1H': 36, '4H': 4, 'D': 1}, evicted from {'1m': 664, '5m': 115, '15m': 72} -> PASS
+>> chart_sim 0 hide all Sequential same allon keep150
+eviction run keepIn=150: records 150, per timeframe {'1m': 21, '3m': 23, '5m': 22, '15m': 22, '30m': 22, '1H': 12, '2H': 23, '4H': 4, 'D': 1}, evicted from {'1m': 250, '3m': 526, '5m': 33, '15m': 37, '30m': 31, '2H': 3} -> PASS
