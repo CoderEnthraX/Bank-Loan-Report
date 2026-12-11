@@ -1,6 +1,6 @@
 //@version=6
 // ═══════════════════════════════════════════════════════════════════════════════════════
-//  QUARTERLY SMT (indicator)   version 1.4
+//  QUARTERLY SMT (indicator)   version 1.5
 //
 //  Marks SMT divergences between gold and silver (or the dollar index, turned upside down) on up to 8
 //  timeframes. The Quarterly Theory quarters are only used to split time.
@@ -18,10 +18,15 @@
 //
 //  BEARISH SEQUENTIAL SMT (bullish = the mirror at the lows)
 //    Start: the highest swing high of a finished quarter, if no later candle of that quarter went above it.
-//    End:   the first later candle that goes above the start's high (it does not have to be a swing), in a
-//           later quarter of the same cycle (or of the next cycle, if allowed).
+//    End (setting "SMT end confirmation"):
+//      End swing (default): the first swing high above the start's high, after a candle took the start out, in a
+//           later quarter of the same cycle (or of the next cycle, if allowed). Known when the candle after it closes.
+//      End swing + FVG: the same end swing, then a fair value gap in the move down from it (candle 1's low above
+//           candle 3's high) in gold or in the other market (DXY: a gap up), before price goes back above the end
+//           swing. Candle 1 is the swing candle, or any candle after it (setting); optional time limit in candles.
+//      End candle: the first later candle that goes above the start's high (it does not have to be a swing).
 //    The other market must not go above its own reference high, from that reference up to and including the
-//    end candle. Reference: its highest swing high of the start quarter (setting: its highest high on gold's
+//    end candle (the end swing). Reference: its highest swing high of the start quarter (setting: its highest high on gold's
 //    start candle ±1). Silver is compared high with high; DXY is turned upside down (its low must not go lower).
 //  NORMAL SMT: the start is any recent swing high that has not been taken out; the end can be in the same
 //    quarter. The other market is compared on the start candle ±1.
@@ -53,6 +58,11 @@ M_QTR   = "Same quarter"
 M_CDL   = "Same candle ±1"
 F_IGN   = "Ignore Friday (Mon-Thu)"
 F_JOIN  = "Join Friday to Thursday"
+E_CDL   = "End candle"
+E_SW    = "End swing"
+E_FVG   = "End swing + FVG"
+G_SW    = "At the swing candle"
+G_AFT   = "At the swing candle or any candle after it"
 S_LONG  = "Long tags"
 S_SHORT = "Short tags"
 D_FADE  = "Fade the lower one"
@@ -79,6 +89,10 @@ maxCIn  = input.int(18, "C: max SMT length (candles)", minval = 3, maxval = 500,
 cycIn   = input.string(Y_SAME, "Cycle boundary", options = [Y_SAME, Y_NEXT], group = GRP_R, tooltip = "Same cycle only: the start and the end are in the same cycle (the same 90 minutes, 6 hours, day, week, month or year).\nCan cross into the next cycle: the end can also be in the next cycle, e.g. Thursday to the next Monday.")
 matchIn = input.string(M_QTR, "Silver / DXY reference", options = [M_QTR, M_CDL], group = GRP_R, tooltip = "Sequential SMTs.\nSame quarter: the other market's own highest swing high (lowest swing low) of the start quarter, or its highest high (lowest low) of that quarter when it has no swing there.\nSame candle ±1: the other market's highest high (lowest low) on gold's start candle and the candles right before and after it.")
 friIn   = input.string(F_IGN, "Friday (4H SMTs)", options = [F_IGN, F_JOIN], group = GRP_R, tooltip = "4H SMTs use Monday to Thursday as quarters.\nIgnore Friday: Friday is not part of any quarter, and a start that Friday takes out is cancelled.\nJoin Friday to Thursday: quarter 4 = Thursday + Friday.")
+endIn   = input.string(E_SW, "SMT end confirmation", options = [E_SW, E_FVG, E_CDL], group = GRP_R, tooltip = "End swing: the end of an SMT is the first swing high (swing low) beyond the start, after a candle took the start out. The SMT shows when the candle after the swing closes.\nEnd swing + FVG: the same, and then the move away from the end swing must leave a fair value gap in gold or in the other market (on DXY a gap the other way, as DXY moves against gold), before price goes back beyond the end swing.\nEnd candle: the first single candle beyond the start ends the SMT.")
+fvgAtIn = input.string(G_SW, "FVG starts", options = [G_SW, G_AFT], group = GRP_R, tooltip = "End swing + FVG only. Where candle 1 of the gap may be: the end swing candle itself, or that candle or any candle after it.")
+fvgLmIn = input.bool(false, "FVG time limit", group = GRP_R, tooltip = "End swing + FVG only. Off: the gap can form any time before price goes back beyond the end swing.")
+fvgNIn  = input.int(5, "FVG time limit (candles)", minval = 2, maxval = 500, group = GRP_R, tooltip = "Used when FVG time limit is on: the gap's candle 3 must be at most this many candles after the end swing candle.")
 
 GRP_T = "Timeframes (the chart's timeframe and higher are shown)"
 tf1In   = input.bool(true,  "1m SMT", group = GRP_T, tooltip = "22.5-minute quarters, 90-minute cycles")
@@ -113,6 +127,9 @@ int    cycN    = cycIn == Y_NEXT ? 1 : 0
 bool   rulB    = lenIn == R_AB or lenIn == R_ABC
 bool   rulC    = lenIn == R_AC or lenIn == R_ABC
 bool   friJn   = friIn == F_JOIN
+int    endM    = endIn == E_CDL ? 0 : endIn == E_SW ? 1 : 2
+bool   fvgAt   = fvgAtIn == G_SW
+int    fvgLim  = fvgLmIn ? fvgNIn : 0
 color  fadeCol = color.new(htfCol, 45)
 tblPos = tblPosIn == "Top Left" ? position.top_left : tblPosIn == "Bottom Right" ? position.bottom_right : tblPosIn == "Bottom Left" ? position.bottom_left : position.top_right
 
@@ -177,6 +194,19 @@ type Cand
     int   co
     float bRef
     float bAft
+    bool  brk = false
+
+// an SMT whose end swing waits for its fair value gap (End swing + FVG)
+type Pend
+    int   sT
+    int   sTC
+    float lvl
+    float bRef
+    int   kd
+    int   eT
+    int   eTC
+    float eP
+    int   eN
 
 // a drawn SMT (up: the highest timeframe of a higher SMT on the same swings, -1 = none)
 type Smt
@@ -290,10 +320,46 @@ f_agg6(int a, int b, int u0, float h0, float l0, int u1, float h1, float l1, int
         mn := f_mn(mn, l5)
     [mx, mn]
 
+// One list of starts (sequential or normal): expire them, end them, or (end swing) let them wait for their end swing.
+// sw: the previous candle is a swing high (a1 = its level, q1 / c1 = its quarter / cycle numbers). Returns the highest
+// start that ends now (na = none).
+f_ends(array<Cand> arr, int n, int qo, int co, bool exc, float aX, float bX, bool sw, float a1, int q1, int c1) =>
+    Cand best = na
+    int  m    = array.size(arr)
+    if m > 0
+        for i = m - 1 to 0
+            Cand c    = array.get(arr, i)
+            bool gone = false
+            if c.brk
+                if sw and a1 > c.lvl
+                    gone := true
+                    if c1 - c.co <= cycN and not (rulB and q1 - c.qo > 1) and not (rulC and n - c.sN > maxCIn) and n - c.sN >= 3 and (na(c.bAft) or c.bAft <= c.bRef) and (na(best) or c.lvl > best.lvl)
+                        best := c
+                else if not na(c.bAft) and c.bAft > c.bRef
+                    gone := true
+            if not gone
+                gone := co - c.co > cycN or (rulB and qo - c.qo > 1) or (rulC and n - c.sN + 1 > maxCIn)
+            if not gone
+                c.bAft := f_mx(c.bAft, bX)
+                if not c.brk and aX > c.lvl
+                    if endM == 0
+                        gone := true
+                        if not exc and n - c.sN >= 2 and not na(c.bRef) and (na(c.bAft) or c.bAft <= c.bRef) and (na(best) or c.lvl > best.lvl)
+                            best := c
+                    else if exc or na(c.bRef) or (not na(c.bAft) and c.bAft > c.bRef)
+                        gone := true
+                    else
+                        c.brk := true
+            if gone
+                array.remove(arr, i)
+    best
+
 // One direction of one timeframe. aX / bX: this candle's high of gold / of the other market, turned so that higher
-// always means further in the SMT's direction (lows are negated for bullish SMTs, DXY is flipped).
-// Returns the SMT that ends on this candle: [found, start time, start close time, start level, other level, kind]
-f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
+// always means further in the SMT's direction (lows are negated for bullish SMTs, DXY is flipped); aY / bY: the
+// candle's other side, turned the same way (for the fair value gap).
+// Returns the SMT confirmed on this candle: [found, start time, start close time, start level, other level, kind,
+// end time, end close time, end level]
+f_dir(int n, int t, int tc, float aX, float aY, float bX, float bY, int qo, int co, bool exc) =>
     var float a1  = na
     var float a2  = na
     var float b1  = na
@@ -318,12 +384,20 @@ f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
     var float qpA = na
     var array<Cand> seqC = array.new<Cand>()
     var array<Cand> norC = array.new<Cand>()
+    var array<Pend> pend = array.new<Pend>()
+    var float y1  = na
+    var float y2  = na
+    var float z1  = na
+    var float z2  = na
     bool  hit = false
     int   hT  = na
     int   hTC = na
     float hP  = na
     float hB  = na
     int   hK  = 0
+    int   hE  = na
+    int   hEC = na
+    float hEP = na
     // 1. the previous candle is a swing high when it is above the candle before it and this candle
     bool  sw  = not x1 and not na(a1) and not na(a2) and a1 > a2 and a1 > aX
     float pmR = na
@@ -383,44 +457,50 @@ f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
                 qmA := f_mx(qmA, bX)
             if not na(qpR)
                 qpA := f_mx(qpA, bX)
-    // 4. sequential starts: expire, or end on the first candle that goes above the start
-    int ns = array.size(seqC)
-    if ns > 0
-        for i = ns - 1 to 0
-            Cand c = array.get(seqC, i)
-            bool gone = co - c.co > cycN or (rulB and qo - c.qo > 1) or (rulC and n - c.sN + 1 > maxCIn)
-            if not gone
-                c.bAft := f_mx(c.bAft, bX)
-                if aX > c.lvl
-                    gone := true
-                    if not exc and n - c.sN >= 2 and not na(c.bRef) and (na(c.bAft) or c.bAft <= c.bRef) and (not hit or c.lvl > hP)
-                        hit := true
-                        hT  := c.sT
-                        hTC := c.sTC
-                        hP  := c.lvl
-                        hB  := c.bRef
-                        hK  := 0
-            if gone
-                array.remove(seqC, i)
-    // 5. normal starts: the same, the end may be in the start's quarter
-    int nn = array.size(norC)
-    if nn > 0
-        for i = nn - 1 to 0
-            Cand c = array.get(norC, i)
-            bool gone = co - c.co > cycN or (rulB and qo - c.qo > 1) or (rulC and n - c.sN + 1 > maxCIn)
-            if not gone
-                c.bAft := f_mx(c.bAft, bX)
-                if aX > c.lvl
-                    gone := true
-                    if not exc and n - c.sN >= 2 and not na(c.bRef) and (na(c.bAft) or c.bAft <= c.bRef) and (not hit or c.lvl > hP)
-                        hit := true
-                        hT  := c.sT
-                        hTC := c.sTC
-                        hP  := c.lvl
-                        hB  := c.bRef
-                        hK  := 1
-            if gone
-                array.remove(norC, i)
+    // 4. starts that end: on the first candle beyond them (end candle), or on the first swing beyond them after that
+    Cand bs  = f_ends(seqC, n, qo, co, exc, aX, bX, sw, a1, q1, c1)
+    Cand bn  = f_ends(norC, n, qo, co, exc, aX, bX, sw, a1, q1, c1)
+    bool nor = not na(bn) and (na(bs) or bn.lvl > bs.lvl)
+    Cand bc  = nor ? bn : bs
+    // 5. End swing + FVG: an end swing waits for a fair value gap whose candle 3 is this candle (candle 1 = two back),
+    // in gold or in the other market, until price goes back beyond the end swing
+    if endM == 2
+        int np = array.size(pend)
+        if np > 0
+            for i = np - 1 to 0
+                Pend p    = array.get(pend, i)
+                bool drop = aX > p.eP or (fvgLim > 0 and n - p.eN > fvgLim)
+                if not drop
+                    if (not na(y2) and y2 > aX) or (not na(z2) and not na(bX) and z2 > bX)
+                        drop := true
+                        if not hit or p.lvl > hP
+                            hit := true
+                            hT  := p.sT
+                            hTC := p.sTC
+                            hP  := p.lvl
+                            hB  := p.bRef
+                            hK  := p.kd
+                            hE  := p.eT
+                            hEC := p.eTC
+                            hEP := p.eP
+                    else
+                        drop := fvgAt
+                if drop
+                    array.remove(pend, i)
+        if not na(bc)
+            array.push(pend, Pend.new(bc.sT, bc.sTC, bc.lvl, bc.bRef, nor ? 1 : 0, t1, tc1, a1, n - 1))
+            if array.size(pend) > 10
+                array.shift(pend)
+    else if not na(bc)
+        hit := true
+        hT  := bc.sT
+        hTC := bc.sTC
+        hP  := bc.lvl
+        hB  := bc.bRef
+        hK  := nor ? 1 : 0
+        hE  := endM == 0 ? t : t1
+        hEC := endM == 0 ? tc : tc1
+        hEP := endM == 0 ? aX : a1
     // remember this candle
     a2  := a1
     a1  := aX
@@ -431,7 +511,11 @@ f_dir(int n, int t, int tc, float aX, float bX, int qo, int co, bool exc) =>
     x1  := exc
     q1  := qo
     c1  := co
-    [hit, hT, hTC, hP, hB, hK]
+    y2  := y1
+    y1  := aY
+    z2  := z1
+    z1  := bY
+    [hit, hT, hTC, hP, hB, hK, hE, hEC, hEP]
 
 // The SMT engine of one timeframe slot, evaluated by request.security on that timeframe's candles.
 // Returns the latest bearish and bullish SMT as known at the previous candle's close (one candle back), and the
@@ -512,16 +596,16 @@ f_tf(simple int sl, simple string tfS, simple int sec, simple bool on) =>
         qo += 1
         lCk := ck
         lQi := qi
-    [hitE, tE, cE, pE, rE, kE] = f_dir(n, time, tc, high, invB ? -bL : bH, qo, co, exc)
-    [hitU, tU, cU, pU, rU, kU] = f_dir(n, time, tc, -low, invB ? bH : -bL, qo, co, exc)
+    [hitE, tE, cE, pE, rE, kE, eE, fE, qE] = f_dir(n, time, tc, high, low, invB ? -bL : bH, invB ? -bH : bL, qo, co, exc)
+    [hitU, tU, cU, pU, rU, kU, eU, fU, qU] = f_dir(n, time, tc, -low, -high, invB ? bH : -bL, invB ? bL : -bH, qo, co, exc)
     if hitE
         cBe  += 1
         sTBe := tE
         sCBe := cE
         sPBe := pE
-        eTBe := time
-        eCBe := tc
-        ePBe := high
+        eTBe := eE
+        eCBe := fE
+        ePBe := qE
         bRBe := invB ? -rE : rE
         kBe  := kE
     if hitU
@@ -529,9 +613,9 @@ f_tf(simple int sl, simple string tfS, simple int sec, simple bool on) =>
         sTBu := tU
         sCBu := cU
         sPBu := -pU
-        eTBu := time
-        eCBu := tc
-        ePBu := low
+        eTBu := eU
+        eCBu := fU
+        ePBu := -qU
         bRBu := invB ? rU : -rU
         kBu  := kU
     [oCBe, oTBe, oSBe, oPBe, oEBe, oFBe, oQBe, oRBe, oKBe, oCBu, oTBu, oSBu, oPBu, oEBu, oFBu, oQBu, oRBu, oKBu, oBC]
