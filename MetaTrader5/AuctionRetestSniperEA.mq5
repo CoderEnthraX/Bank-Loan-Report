@@ -100,9 +100,12 @@
 //| management and magic number; Sniper = magic + 1).                |
 //| v6.2: loss recovery "0.01 lot after a loss, base after a win":   |
 //| the base trade; after a loss the small lot until a trade wins.   |
+//| v6.3: after a restart (MT5 opened, EA re-attached, reconnect) a  |
+//| market-entry signal is skipped when the price has moved away     |
+//| from the signal's entry price (input in RESTART MEMORY).         |
 //+------------------------------------------------------------------+
 #property copyright "Auction Retest Model"
-#property version   "6.20"
+#property version   "6.30"
 #property description "VWAP retest and VWAP Orderflow Sniper EA: one trade at a time, or the true grid (each setup its own trade and magic, hedging account)."
 
 #include <Trade/Trade.mqh>
@@ -457,6 +460,7 @@ input bool   InpMRestart = false;  // Restart the loss recovery on the 1st of ea
 input group "RESTART MEMORY"
 input bool   InpRemember = true;   // Continue after a restart (keep the loss recovery, streaks and pauses when MT5 or the EA restarts)
 input bool   InpMemFresh = false;  // Start fresh once: forget the loss recovery, streaks and pauses (true + OK; set false again later)
+input double InpRearmTol = 0.0;    // After a restart: market entry only if the price is at most this far ($) past the signal's entry (else skipped)
 
 input group "FORCE-CLOSE, WEEKEND AND NEWS (YOUR time zone)"
 input bool   InpFcOn      = true;  // Force-close open trades daily at
@@ -731,6 +735,7 @@ public:
    long exArm;   // engine armBar of the setup the EA took
    bool exSynced;   // the broker position is the engine's live trade
    bool gRearm;   // re-place the engine's armed setup after a restart / catch-up
+   bool gRearmNow;   // v6.3: TakeSetup runs for a restart / catch-up re-arm (not at the signal's own bar close)
    bool gVirt;   // entry inside the stops distance: VirtualEntry() enters at market at the level
    int gDayPendN;   // new days on bars caught up after a disconnect or replayed after a restart, not counted yet
    datetime gPrevT;   // open time of the bar before the one OnNewBar handles (catch-up aware)
@@ -1263,6 +1268,7 @@ CLeg::CLeg()
    exArm = -1;
    exSynced = false;
    gRearm = false;
+   gRearmNow = false;
    gVirt = false;
    gDayPendN = 0;
    gPrevT = 0;
@@ -3090,7 +3096,7 @@ void CLeg::UpdateTable()
                  + (!CrkPrOn() ? "" : CrkPause() ? " | paused, " + IntegerToString(crkSkipLeft) + " days left" : crkWait ? " | waiting for " + IntegerToString(InpCrkPrM) + " wins in a row (" + IntegerToString(crkWW) + ")" :
                     crkNeedL ? " | waiting for a loss, then a win" : crkHg ? " | hedge pair on the next signal" : crkF > 0 ? " | lost recoveries in a row " + IntegerToString(crkF) + "/" + IntegerToString(InpCrkPrN) : "");
    string rec = InpRec == REC_OFF ? "off" : InpRec == REC_PZ ? (pzLoss ? DoubleToString(InpCrkELot, 2) + " lot until a win" : "base") : (isC ? DoubleToString(carried, 2) + " | split " + IntegerToString(InpCSplit) : isK ? kTxt : DoubleToString(recPool, 2) + " | " + IntegerToString(recLosses) + " losses in a row");
-   TblAdd(SetupsUse() == SET_GRID ? (gLeg == 0 ? "GRID LEG 1: VWAP RETEST" : "GRID LEG 2: SNIPER") : "AUCTION RETEST + SNIPER", "EA v6.2 | " + (SetupsUse() == SET_VWAP ? "VWAP retest only" : SetupsUse() == SET_SN ? "Sniper only" : SetupsUse() == SET_ONE ? "both, one trade at a time" : "true grid, magic " + IntegerToString(gMagic)), white, C'61,143,214');
+   TblAdd(SetupsUse() == SET_GRID ? (gLeg == 0 ? "GRID LEG 1: VWAP RETEST" : "GRID LEG 2: SNIPER") : "AUCTION RETEST + SNIPER", "EA v6.3 | " + (SetupsUse() == SET_VWAP ? "VWAP retest only" : SetupsUse() == SET_SN ? "Sniper only" : SetupsUse() == SET_ONE ? "both, one trade at a time" : "true grid, magic " + IntegerToString(gMagic)), white, C'61,143,214');
    if(InpPreset != PRE_CUSTOM) TblAdd("PRESET", PresetName() + (gpTfOk ? "" : " | needs an " + TfName(gpTf) + " chart") + (InpAddMine ? " | + my filters" : ""), gpTfOk ? posC : negC, cell);
    TblAdd("STATE", gStateTxt + (has && trSrc == 2 ? " (Sniper)" : has && trSrc == 1 && gSrcO ? " (VWAP retest)" : ""), white, act ? (st == 2 ? C'76,175,80' : C'242,54,69') : (armed ? C'255,152,0' : C'93,96,107'));
    TblAdd("ENTRY / STOP", has ? DoubleToString(lim, _Digits) + " / " + DoubleToString(stp, _Digits) + (trHalf ? " (half stop)" : "") : "-", white, cell);
@@ -3177,12 +3183,14 @@ void CLeg::TakeSetup(bool isL, bool newsBlk, bool flatNow)
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double ep = EntryPx(isL), sl = 0, tp = 0;           // v4.4: the stop loss and the take profit go with the order (OrderExits)
    double minD = MinDist();
-   bool ok, past = false;
+   bool ok, past = false, stale = false;
    if(hg) ok = PlaceHedge(isL, v);
    else if((trSrc != 2 && gpEntryMode == ENTRY_MARKET) || trMkt)        // v6.1: a Sniper setup at its signal close enters at market
    {
-      past = !OrderExits(isL, ep, true, sl, tp);
-      ok = !past && (isL ? trade.Buy(v, _Symbol, 0, sl, tp, "ARM") : trade.Sell(v, _Symbol, 0, sl, tp, "ARM"));
+      // v6.3: after a restart the signal's bar closed earlier: enter only if the price is still at the signal's entry (or better)
+      stale = gRearmNow && (isL ? ask > ep + MathMax(0.0, InpRearmTol) : bid < ep - MathMax(0.0, InpRearmTol));
+      past = !stale && !OrderExits(isL, ep, true, sl, tp);
+      ok = !stale && !past && (isL ? trade.Buy(v, _Symbol, 0, sl, tp, "ARM") : trade.Sell(v, _Symbol, 0, sl, tp, "ARM"));
    }
    else if(isL)
    {
@@ -3201,6 +3209,7 @@ void CLeg::TakeSetup(bool isL, bool newsBlk, bool flatNow)
       exState = 1; exArm = armBar; exArmT = gTakenT; exSynced = false; takenN++; crkRec = CrkRecNext(); exHg = hg;
       gMissFill = false; gMissExit = false; gMissWin = false; gMissMove = false; gT1Seen = false; gExitSeen = false; gGoneWait = false;   // no events of an earlier trade
    }
+   else if(stale) { skipN++; skipWhy = "restart: price moved from the signal"; Print("ARM entry skipped after a restart: the price (", DoubleToString(isL ? ask : bid, _Digits), ") moved away from the signal's entry (", DoubleToString(ep, _Digits), ")."); }
    else if(past) { skipN++; skipWhy = "price already past the target"; }
    else { skipN++; skipWhy = "order rejected"; Print("ARM order failed: ", trade.ResultRetcodeDescription()); }
 }
@@ -4034,7 +4043,9 @@ void CLeg::Tick()
       {
          bool ns; datetime un = UserTime(TimeCurrent());
          bool nb = NewsBlock(un, ns, un);
+         gRearmNow = true;
          TakeSetup(st == 1, nb, false);
+         gRearmNow = false;
       }
    }
    VirtualEntry();
