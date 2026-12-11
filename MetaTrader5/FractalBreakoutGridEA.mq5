@@ -38,9 +38,13 @@
 //| v1.1: PRESET at the top of the inputs: Custom or a tested        |
 //| combination of strategies with its money (the $1,000-a-month     |
 //| gold study); a monthly restart of every strategy's money.        |
+//| v1.2: the first minute after a start (MT5 opened, EA attached,   |
+//| restart): a buy stop the price had already passed before the EA  |
+//| saw it is skipped unless the price is still at the level (input  |
+//| "After a start: buy only if the price is at most this far ...").|
 //+------------------------------------------------------------------+
 #property copyright "Fractal Breakout Grid"
-#property version   "1.10"
+#property version   "1.20"
 #property description "12 long breakout strategies on swing highs (Fractal Breakout Grid), stops moved on every tick, money management."
 #include <Trade/Trade.mqh>
 
@@ -325,6 +329,7 @@ input bool   InpLines    = true;   // Lines: waiting buy stops, open trades' SL 
 input bool   InpAlerts   = false;  // Alert on entries and exits
 input bool   InpPush     = false;  // Push notification on entries and exits
 input bool   InpRemember = true;   // Continue after a restart (restart memory)
+input double InpStartTol = 0.0;    // After a start: buy only if the price is at most this far ($) past the buy stop (else skipped)
 input int    InpWarmDays = 60;     // Warm-up: days of 1-minute history read at a fresh start
 
 //--- one strategy: settings, swing-high candles, the waiting buy stop, the trade, the money and the stats
@@ -528,6 +533,7 @@ bool   gSim = false;             // test harness: no broker, the model's result 
 bool   gNoEntry = false;         // replay (warm-up, catch-up): buy stops and exits only, no new trade
 bool   gDirty = false;           // something to save in the restart memory
 bool   gReady = false;           // the start is done (history read, memory or warm-up): the rules run
+bool   gStartBar = false;        // v1.2: the first live minute after the start (the EA did not see its beginning)
 datetime gStartAt = 0;
 double gSimLog[]; int gSimN = 0; // test harness only: the closed trades (strategy, entry time, entry, exit time, exit, reason, $ risk)
 double gSimContract = 100.0;     // test harness only: units per lot
@@ -950,7 +956,9 @@ void BarOpen(Strat &s, double o, double pc, bool okb, bool wk, int dno, datetime
    }
    if(gpEntry == ENT_STOP && s.lvlOn && pc > 0 && pc < s.E && o >= s.E)
    {
-      if(CanEnter(s, okb)) OpenAt(s, o, T);
+      if(gStartBar && o > s.E + MathMax(0.0, InpStartTol))   // v1.2: crossed before the EA started: the price is no longer at the level
+         Note(s, "buy stop " + DoubleToString(s.E, _Digits) + " skipped: the price (" + DoubleToString(o, _Digits) + ") had already passed it when the EA started", false);
+      else if(CanEnter(s, okb)) OpenAt(s, o, T);
       s.lvlOn = false;
    }
 }
@@ -1466,7 +1474,7 @@ void Draw(bool force)
    ArrayResize(gRows, 0); ArrayResize(gRowC, 0);
    if(InpTable)
    {
-      Row("FRACTAL BREAKOUT GRID EA v1.1 | " + (InpPreset != GP_CUSTOM ? PresetName() + " | " : "") + _Symbol + " | magic " + IntegerToString(InpMagic) + " + N", C'41,163,224');
+      Row("FRACTAL BREAKOUT GRID EA v1.2 | " + (InpPreset != GP_CUSTOM ? PresetName() + " | " : "") + _Symbol + " | magic " + IntegerToString(InpMagic) + " + N", C'41,163,224');
       string sz = gpSizeMode == PSZ_LOT ? DoubleToString(InpBaseLots, 2) + " lot" : gpSizeMode == PSZ_PCT ? DoubleToString(InpEqPct, 2) + "% of equity" : Usd(gpBaseRisk);
       Row("MONEY: " + RecTxt() + (LadFam() && gpLadder != LAD_OFF ? " + ladder " + StringSubstr(EnumToString(gpLadder), 4) : "") + " | base " + sz + " | start " + Usd(InpStartB) +
           " each" + (gpCapOn ? " | cap " + Usd(gpHardCap) : ""), C'209,212,220');
@@ -1663,6 +1671,7 @@ void TryStart()
       }
    }
    gReady = true;
+   gStartBar = true;
    Reconcile();
    for(int i = 0; i < 12; i++) if(S[i].ok && !S[i].pos) Adopt(S[i]);
    for(int i = 0; i < 12; i++)
@@ -1691,6 +1700,7 @@ void OnTick()
       TrendLive();
       CtxBegin(gC, m, tk.bid);
       for(int i = 0; i < 12; i++) if(S[i].ok) BarBegin(S[i], gC, tk.bid);
+      gStartBar = false;
       gDirty = true;
    }
    else if(tk.bid != gC.last)
