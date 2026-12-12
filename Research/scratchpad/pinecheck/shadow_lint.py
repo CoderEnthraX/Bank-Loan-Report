@@ -1,3 +1,4 @@
+# superseded by shadow_lint2.py (scope-aware; this one missed variables declared with a user-defined type, e.g. `var SmSt sm`)
 """TradingView warns "Shadowing variable 'x' which exists in parent scope" when a local scope (indented block or function body) declares
 (with '=', not ':=') a name that a parent scope already declared. This lists every such case: names declared at the top level
 (variables, tuple elements, inputs) vs declarations and function parameters inside indented blocks / functions. Comments and strings removed."""

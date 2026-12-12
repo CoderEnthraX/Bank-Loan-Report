@@ -65,6 +65,8 @@ rep('//  AUCTION RETEST STRATEGY — the Auction Retest Model as a backtestable 
     '//  stop moves, filters, kill zones, sizing and loss recovery are the framework\'s, the same for all three setups.\n'
     '//  The strategy presets of v4.8 are not in this file (the three engines would not fit in TradingView\'s script limits with them).\n'
     '//  The same as the MT5 EA AuctionRetestSniperSmcEA.\n'
+    '//  v7.0.1: a local variable of the money rules was renamed - it had the name of the SMC state, and TradingView warned "Shadowing\n'
+    '//  variable sm". No other change: the trades are the same as v7.0.\n'
     '//\n'
     '//  THE AUCTION RETEST PART — the Auction Retest Model as a backtestable strategy\n')
 
@@ -282,6 +284,16 @@ f_slotTxt(Slot x) => (x.st == 2 ? "LONG ACTIVE" : x.st == -2 ? "SHORT ACTIVE" : 
 f_row(table tb, int r, string k, string v, color vc) =>''')
 
 # ── checks: nothing of the presets is left ──
+# v7.0.1: the local sum of f_mmMA was called sm, the name of the SMC state (global) -> TradingView warned "Shadowing variable 'sm'"
+rep('''        float sm = 0.0
+        for q = n0 - n to n0 - 1
+            sm += array.get(mmEqA, q)
+        out := sm / n
+''', '''        float mmSum = 0.0
+        for q = n0 - n to n0 - 1
+            mmSum += array.get(mmEqA, q)
+        out := mmSum / n
+''')
 for w in ['PC', 'PI', 'presetIn', 'presetTxt', 'presetTf', 'presetTfTxt', 'presetTfOk', 'myF', 'ownS', 'tzHr', 'addMine', 'setupIn', 'GRP_PS', 'PS_CUSTOM']:
     code = '\n'.join(re.sub(r'"(?:\\.|[^"\\])*"', '""', l.split('//')[0]) for l in lines())
     if re.search(r'\b' + w + r'\b', code):

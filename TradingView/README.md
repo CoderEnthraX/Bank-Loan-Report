@@ -1851,6 +1851,19 @@ New choice in **Loss Recovery** (EA: "Loss recovery") of `Auction_Retest_Sniper_
 - **Compile**: the EA has 0 errors and 0 warnings. The strategy parses, with 0 inline-title warnings and the same shadowing list as v6.x (only
   the Slot type's field names), 798 global variables (limit 1,000) and about 28,700 tokens.
 
+**v7.0.1 (December 2026, the strategy only; the EA is unchanged):**
+- TradingView warned `Shadowing variable "sm" which exists in parent scope` (line 1773): a local sum in the money rules had the name of the
+  SMC state. It is renamed, and so is an SMC function parameter that had the name of a variable declared further down. Nothing else
+  changed: the trades are the same as v7.0.
+- Why the checks missed it: the shadowing check did not see variables declared with a user-defined type (`var SmSt sm`). The new
+  scope-aware check (`Research/scratchpad/pinecheck/shadow_lint2.py`) finds exactly this warning in v7.0. It finds none in v7.0.1 and none
+  in the other nine Pine files.
+- The SMC block still gives the same choice as the Python copy (defaults and 4 mixes, 0 differences, the same counts as before).
+- EA, extra checks for MetaEditor warnings my checker does not model: operator precedence, empty statements, long to double,
+  members / parameters / globals with the same name, array index types and member initialisers. Nothing found.
+- EA on the simulator with array-bounds, zero-divide and cast checks (`Research/scratchpad/obt/build_sr3s.sh`,
+  `smcgrid/audit/run_checked.sh`): 12 scenarios, no failed check, the same trades. A planted out-of-range index is caught.
+
 ### Sniper accuracy research (November 2026, no code change)
 
 `Research/deliverables/Gold_Sniper_Accuracy_Research_2021_2026.xlsx`: can the VWAP Orderflow Sniper be made more accurate on gold

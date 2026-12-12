@@ -11,6 +11,8 @@
 //  stop moves, filters, kill zones, sizing and loss recovery are the framework's, the same for all three setups.
 //  The strategy presets of v4.8 are not in this file (the three engines would not fit in TradingView's script limits with them).
 //  The same as the MT5 EA AuctionRetestSniperSmcEA.
+//  v7.0.1: a local variable of the money rules was renamed - it had the name of the SMC state, and TradingView warned "Shadowing
+//  variable sm". No other change: the trades are the same as v7.0.
 //
 //  THE AUCTION RETEST PART — the Auction Retest Model as a backtestable strategy
 //
@@ -1102,10 +1104,10 @@ f_smLn(float p, int b, int sid) =>
     _ln
 
 // a BOS / CHOCH of structure k (0 main, 1 internal, 2 inner) starts its leg: confirmed now, or after the higher-timeframe candle closes beyond
-f_smLgSet(SmSt s, int k, int d, int sb, float sp, float lvl, bool strong) =>
-    if not na(sb) and not na(sp) and (strong or not smStr)
-        [_xp, _xb] = f_smRet(sb - 1, d == 1, true)
-        array.set(smSwOn ? s.lgN : s.lgC, k, SmLg.new(d, sb, bar_index, smSwEnd, -1, sp, nz(_xp, d == 1 ? high : low), lvl))
+f_smLgSet(SmSt s, int k, int d, int lgBar, float sp, float lvl, bool strong) =>
+    if not na(lgBar) and not na(sp) and (strong or not smStr)
+        [_xp, _xb] = f_smRet(lgBar - 1, d == 1, true)
+        array.set(smSwOn ? s.lgN : s.lgC, k, SmLg.new(d, lgBar, bar_index, smSwEnd, -1, sp, nz(_xp, d == 1 ? high : low), lvl))
     true
 
 // the internal (k 1) / inner (k 2) structure on this bar; true on its BOS / CHOCH
@@ -1770,10 +1772,10 @@ f_mmMA() =>
     float out = 0.0
     if n0 > 0
         int n = math.max(1, math.min(math.min(mmEqN, 200), n0))
-        float sm = 0.0
+        float mmSum = 0.0
         for q = n0 - n to n0 - 1
-            sm += array.get(mmEqA, q)
-        out := sm / n
+            mmSum += array.get(mmEqA, q)
+        out := mmSum / n
     out
 f_mmKelly(float B, float E, float ml) =>
     int n0 = array.size(mmRa)

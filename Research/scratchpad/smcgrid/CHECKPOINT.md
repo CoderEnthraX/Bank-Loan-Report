@@ -94,3 +94,13 @@ into ONE new strategy with a grid of all three setups. Deliver Pine .txt + EA .m
   - Pine lints: parse ok, 0 tabs / trailing spaces, inline 0, loop + strategy lint clean, shadow list = old file, globals 798, ~28.7k tokens.
 - [x] README v7.0 section; files committed. Build scripts use repo-relative paths: python3 -I build_ea.py [out], python3 -I build_pine.py [out]
   (both rebuild the committed files byte-for-byte). Copy of the strategy: Research/scratchpad/Auction_Retest_Sniper_SMC_Strategy.txt.
+- [x] v7.0.1 (user compiled on TradingView: "Warning at 1773:9 Shadowing variable "sm" which exists in parent scope"):
+  - cause: f_mmMA (base framework) has a local `float sm`; v7.0 added the global `var SmSt sm`. shadow_lint.py missed UDT-typed globals.
+  - new pinecheck/shadow_lint2.py (scope-aware, UDT / generic types, for vars, params; self-test 9/9): v7.0 = exactly line 1773 (+ info:
+    param sb of f_smLgSet vs later global Slot sb); v6.2 and the other 9 Pine files 0.
+  - fix in build_pine.py (f_mmMA sm -> mmSum) and smc_block.pine (f_smLgSet sb -> lgBar); header note v7.0.1. run_mini: defaults + 4 mixes
+    0 mismatches, same counts (mixes3.txt).
+  - EA audit (no change): strict clang flags (precedence, empty body, long->double, enum, unreachable, shadow-all) nothing new; AST checks
+    (params / locals vs members, names vs top-level, uninitialised locals, index types, new CLeg fields) clean; trap-mode bounds / zero-divide
+    / cast simulator (obt/build_sr3s.sh, audit/run_checked.sh) 12 scenarios clean, deals identical, negative control traps.
+

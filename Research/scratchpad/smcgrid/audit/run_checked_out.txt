@@ -1,0 +1,13 @@
+altintinn: 0 signals, exited normally
+none: 0 signals, exited normally
+one_rs: 0 signals, exited normally
+grid: 0 signals, exited normally
+pct: 0 signals, exited normally
+m5: 0 signals, exited normally
+d1: 0 signals, exited normally
+pb: 0 signals, exited normally
+swp0: 0 signals, exited normally
+h1pips: 0 signals, exited normally
+disc: 0 signals, exited normally
+reinit: 0 signals, exited normally
+ALLDONE

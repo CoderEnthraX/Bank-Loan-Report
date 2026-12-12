@@ -256,10 +256,10 @@ f_smLn(float p, int b, int sid) =>
     _ln
 
 // a BOS / CHOCH of structure k (0 main, 1 internal, 2 inner) starts its leg: confirmed now, or after the higher-timeframe candle closes beyond
-f_smLgSet(SmSt s, int k, int d, int sb, float sp, float lvl, bool strong) =>
-    if not na(sb) and not na(sp) and (strong or not smStr)
-        [_xp, _xb] = f_smRet(sb - 1, d == 1, true)
-        array.set(smSwOn ? s.lgN : s.lgC, k, SmLg.new(d, sb, bar_index, smSwEnd, -1, sp, nz(_xp, d == 1 ? high : low), lvl))
+f_smLgSet(SmSt s, int k, int d, int lgBar, float sp, float lvl, bool strong) =>
+    if not na(lgBar) and not na(sp) and (strong or not smStr)
+        [_xp, _xb] = f_smRet(lgBar - 1, d == 1, true)
+        array.set(smSwOn ? s.lgN : s.lgC, k, SmLg.new(d, lgBar, bar_index, smSwEnd, -1, sp, nz(_xp, d == 1 ? high : low), lvl))
     true
 
 // the internal (k 1) / inner (k 2) structure on this bar; true on its BOS / CHOCH

@@ -1,0 +1,10 @@
+== defaults (v7.0.1: f_smLgSet parameter sb -> lgBar)
+bars 24675  selections 7231  mismatches 0  (22.2 s, 52055795 interpreter steps)
+== swp off + FVG 50% + FVG far + buf 0.5 + exp 60
+bars 24675  selections 4498  mismatches 0  (18.0 s, 40132901 interpreter steps)
+== none + swing off + eq off + minF 0.3
+bars 24675  selections 24408  mismatches 0  (21.9 s, 49603466 interpreter steps)
+== 1h HTF + FVG near + Pips + buf 5 + minF 2
+bars 24675  selections 4386  mismatches 0  (20.0 s, 44930050 interpreter steps)
+== % of price + buf 0.05 + 4h HTF + strong + disc
+bars 24675  selections 6196  mismatches 0  (22.8 s, 51992669 interpreter steps)
