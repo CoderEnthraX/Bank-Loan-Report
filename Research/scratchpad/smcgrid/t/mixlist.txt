@@ -1,0 +1,11 @@
+alt_int_inn|InpSmAlt=1 InpSmInt=1 InpSmInn=1|altMode=1 msInt=1 msInn=1
+str_old_int|InpSmStr=1 InpSmOld=1 InpSmInt=1|msStr=1 msOld=1 msInt=1
+disc_aft_inn|InpSmDisc=1 InpSmAft=0 InpSmInn=1|msDisc=1 msAft=0 msInn=1
+pb3_pb2_piv3_int|InpSmPbSwp=1 InpSmPbRef=1 InpSmPivK=3 InpSmInt=1|pbSwp2=1 pbBodyRef=1 inPivK=3 msInt=1
+pb1_pb3_inn_nomain|InpSmPbBody=1 InpSmPbSwp=1 InpSmInn=1 InpSmMain=0|pbBodyOn=1 pbSwp2=1 msInn=1 msMain=0
+swp0_mid_fvgstp_buf_exp|InpSmSwp=0 InpSmEnt=2 InpSmStp=1 InpSmBuf=0.5 InpSmExp=60|msSwp=0|obEnt=FVG 50%|obStp=FVG far edge|obBuf=0.5|obExp=60
+none_noswing_noeq_minf|InpSmNone=1 InpSmSwing=0 InpSmEq=0 InpSmMinF=0.3|msNone=1 obSwing=0 obEq=0 obMinF=0.3
+h1_fvgnear_pips|InpSmHtf=3 InpSmEnt=1 InpSmUnit=1 InpSmPip=0.1 InpSmBuf=5 InpSmMinF=2|msSwTf=1 hour|obEnt=FVG near edge|obUnit=Pips|obBuf=5|obMinF=2
+pct_h4_str_disc|InpSmUnit=2 InpSmBuf=0.05 InpSmHtf=4 InpSmStr=1 InpSmDisc=1|obUnit=% of price|obBuf=0.05|msSwTf=4 hours|msStr=1|msDisc=1
+m5htf_alt_old|InpSmHtf=1 InpSmAlt=1 InpSmOld=1|msSwTf=5 minutes|altMode=1|msOld=1
+d1htf_pct30_int_inn|InpSmHtf=5 InpSmDisc=1 InpSmPct=30 InpSmInt=1 InpSmInn=1|msSwTf=1 day|msDisc=1|msPct=30|msInt=1|msInn=1

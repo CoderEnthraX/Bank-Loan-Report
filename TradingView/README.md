@@ -9,6 +9,8 @@
 | [`Fractal_Breakout_Grid.pine`](Fractal_Breakout_Grid.pine) | **Fractal Breakout Grid** (v3.1): 12 long breakout strategies on swing highs (your 9 + an M5, an M15 and an M1 one), each on its own timeframe, all at once or one by one, with a results table, money management (position size in $ risk, lots or % of equity; 28 loss recovery rules, profit ladder, hard cap, next trade's lots) and optional filters / exits. See below. |
 | [`Fractal_Breakout_Grid_Strategy.pine`](Fractal_Breakout_Grid_Strategy.pine) | The same as a **strategy** for TradingView's Strategy Tester: the same rules and money, executed with TradingView orders (see v3 below). |
 | [`../MetaTrader5/FractalBreakoutGridEA.mq5`](../MetaTrader5/FractalBreakoutGridEA.mq5) | The Fractal Breakout Grid as a **MetaTrader 5 EA**: the same 12 strategies, rules and money, with the stops moved on every tick (see below). |
+| [`Auction_Retest_Sniper_SMC_Strategy.pine`](Auction_Retest_Sniper_SMC_Strategy.pine) | **Auction Retest + Sniper + SMC** (v7.0 strategy): the VWAP retest, the VWAP Orderflow Sniper and the SMC order block + FVG setups, one trade at a time or as a true grid, with the strategy's targets and money management. See v7.0 below. |
+| [`../MetaTrader5/AuctionRetestSniperSmcEA.mq5`](../MetaTrader5/AuctionRetestSniperSmcEA.mq5) | The same three setups as a **MetaTrader 5 EA** (true grid: three legs with their own magic numbers on a hedging account). |
 | [`Quarterly_SMT.pine`](Quarterly_SMT.pine) | **Quarterly SMT** (indicator): SMT divergences between gold and silver / the dollar index on up to 12 timeframes at once (1m to Monthly), each split into its Quarterly Theory quarters. Higher-timeframe SMTs show on lower charts, nothing repaints, with alerts. See below. |
 
 ## Install
@@ -1805,6 +1807,49 @@ New choice in **Loss Recovery** (EA: "Loss recovery") of `Auction_Retest_Sniper_
   - Broker simulator: every one of 191 trades had the expected lot (0.01 after each of the 66 losses, else the base lot), 0 rejects, all booked.
   - 30 restarts gave identical trades; both grid legs follow their own losses.
   - The EA compiles with 0 errors and 0 warnings; the strategy parses with 0 warnings.
+
+### v7.0: Auction Retest + Sniper + SMC order block (new files: strategy and EA)
+
+| File | What it trades |
+|---|---|
+| `TradingView/Auction_Retest_Sniper_SMC_Strategy.pine` (`.txt` copy) | **Setups**: VWAP retest only / Sniper only / SMC order block only / all three, one trade at a time / all three, true grid (the default) |
+| `MetaTrader5/AuctionRetestSniperSmcEA.mq5` | the same **Setups** choice; the true grid has 3 legs: VWAP retest = magic, Sniper = magic + 1, SMC = magic + 2 (hedging account) |
+
+**The SMC order block setup** (group **SMC ORDER BLOCK + FVG (setup 3)**): the signal of the "SMC Order Block + FVG Strategy v1.0".
+- **Market structure**, as in the original: main BOS / CHOCH with sweeps, inducement (IDM) and the higher-timeframe sweep check, internal
+  iBOS / iCHOCH and inner nBOS / nCHOCH, with the original's pivot strength, pullback rules and alternate rule.
+- **Order block**: candle 1 of a 3-candle fair value gap. Bullish: a red candle 1 whose high stays below candle 3's low (bearish: the mirror).
+  The original's swing, equal lows / highs, minimum FVG size and expiry rules are inputs.
+- **Which OBs trade**: an OB counts for a structure (main / internal / inner, each on or off) when it points the way of that structure's last
+  BOS / CHOCH and was formed in its leg. Options: OBs after the break candle too, a retracement %, only the oldest OB of the leg, only strong
+  breaks, or every OB without market structure.
+- **The setup**: a limit at the tradable OB nearest to the close. Entry: OB near edge (default), FVG near edge or FVG 50%. Stop: the OB's far
+  edge (or the FVG's) + a buffer (price, pips or % of price).
+  - A new choice replaces the limit.
+  - No OB, or a filter (days, hours, kill zones, max fills, cooldown, daily stop), cancels it.
+  - After the Retest Window the limit expires and is placed again at once while its OB is still the choice, so a limit skipped in a news
+    window is offered again.
+- **Everything else is the framework's**, the same for the three setups: TP1 - TP4 in R of the OB stop and the final exit, partials, BE /
+  salvage, filters, news, force-close, position size, every loss recovery and money rule, locks and the restart memory.
+- **One trade at a time**: the SMC setup never replaces a VWAP retest or Sniper setup; they replace it.
+- Not taken over from the original: its own targets, trade management, sessions and drawings (the framework's are used).
+- **No strategy presets** in these two files. TradingView: the script size limits. The EA does the same, so both trade your inputs.
+- **TradingView and MT5**: the higher-timeframe candles of the sweep check are MT5's own (server time). A weekly candle starts on Sunday
+  (only Auto on a daily chart uses it).
+
+**Checks:**
+- **Reference**: a line-by-line Python copy of the uploaded SMC Pine code.
+  - The strategy's SMC block (Pine interpreter): the same choice (direction, entry, stop) on every M5 bar of June - October 2026 (24,675
+    bars), with the defaults and 9 setting mixes: 0 differences.
+  - The EA: the same choice on every bar (24,685 bars, 7,230 picks), with the defaults and 11 setting mixes: 0 differences.
+- **Broker simulator** (M5 gold, June - October 2026):
+  - "VWAP retest only", "Sniper only" and grid legs 1 and 2 trade exactly like the v6.3 EA (364 / 50 / 364 / 50 deals identical).
+  - "SMC order block only" trades exactly like grid leg 3 (102 deals). The grid had up to 3 positions open, with 3 magic numbers.
+  - One trade at a time never had 2 positions open. An SMC limit was replaced only by a newer SMC choice, a VWAP retest or a Sniper setup.
+  - 22 restarts and 22 starts with new inputs gave identical trades on all 3 legs (one trade at a time too).
+  - Offline start, trades closed by hand and the copy lock: 0 rejected orders, every trade booked.
+- **Compile**: the EA has 0 errors and 0 warnings. The strategy parses, with 0 inline-title warnings and the same shadowing list as v6.x (only
+  the Slot type's field names), 798 global variables (limit 1,000) and about 28,700 tokens.
 
 ### Sniper accuracy research (November 2026, no code change)
 

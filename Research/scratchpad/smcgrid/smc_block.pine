@@ -1,0 +1,693 @@
+// ── v7.0 SMC ORDER BLOCK + FVG (setup 3): the signal of the "SMC Order Block + FVG Strategy v1.0" - its market structure engine (main
+// BOS / CHOCH with sweeps, inducement and the higher-timeframe sweep check, internal iBOS / iCHOCH, inner nBOS / nCHOCH), its legs and its
+// order blocks (candle 1 of a 3-candle fair value gap). Setup 3 waits with a limit at the tradable OB nearest to the close (the original's
+// choice with one free order), the OB's far edge (+ buffer) the stop. Targets, partials, stop moves, filters, sizing and recovery: the
+// framework's. The engine state lives in a few objects (sm) so the setup adds few variables to the script ──
+GRP_SM   = "SMC ORDER BLOCK + FVG (setup 3)"
+smSwing  = input.bool(true, "OB Candle Must Be A Swing", group = GRP_SM, tooltip = "The OB is candle 1 of a 3-candle fair value gap (FVG). Bullish OB: a RED candle 1 whose high stays below candle 3's low. Bearish OB: a GREEN candle 1 whose low stays above candle 3's high. Always: candle 3 is not an inside candle of candle 2, and candle 2 does not go below a bullish OB's low (above a bearish OB's high).\nON (default): the candle BEFORE the OB has a higher low (bullish) / a lower high (bearish) too, so the OB is a swing.\nOFF: the candle before can be anything.")
+smEq     = input.bool(true, "Equal Lows / Highs Still Count", group = GRP_SM, tooltip = "ON (default): candle 2 (and the candle before, with the swing rule) may have EXACTLY the same low as a bullish OB (the same high as a bearish OB). OFF: it must be strictly higher (lower).")
+smMinF   = input.float(0.0, "Minimum FVG Size (0 = off)", minval = 0.0, step = 0.01, group = GRP_SM, tooltip = "The gap between candle 1 and candle 3 must be at least this big, in the unit below. Example: 0.5 on gold = an OB high of 4,012 needs candle 3's low at 4,012.50 or higher.")
+smExp    = input.int(0, "An Untouched OB Expires After N Candles (0 = never)", minval = 0, group = GRP_SM)
+smMain   = input.bool(true, "Follow Main BOS / CHOCH", group = GRP_SM, tooltip = "Which structures the OBs follow. An OB counts for a structure when it points the same way as that structure's last BOS / CHOCH and was formed in the leg that made it - from the lowest point of the leg (highest for a bearish leg) to the break candle. Each structure that is ON works on its own. A new BOS / CHOCH of a structure replaces its leg.")
+smInt    = input.bool(false, "Follow Internal iBOS / iCHOCH", group = GRP_SM)
+smInn    = input.bool(false, "Follow Inner nBOS / nCHOCH", group = GRP_SM)
+smNone   = input.bool(false, "Trade Every OB WITHOUT Market Structure", group = GRP_SM, tooltip = "ON: every valid OB in both directions can be traded; the structure switches above and the leg settings below are ignored.")
+smAft    = input.bool(true, "Also OBs Formed After The BOS / CHOCH Candle (same leg)", group = GRP_SM, tooltip = "ON (default): OBs formed after the break candle count too, until the next BOS / CHOCH of that structure. OFF: only OBs formed from the start of the leg up to the break candle.")
+smDisc   = input.bool(false, "Only OBs At Or Beyond This Retracement Of The Leg (%)", inline = "smd", group = GRP_SM)
+smPct    = input.float(50.0, "", minval = 0.0, maxval = 100.0, step = 0.5, inline = "smd", group = GRP_SM, tooltip = "Measured back from the leg's extreme, which keeps moving with new highs (lows) after the break. Example: bullish leg 4,000 -> 4,040, 50% = 4,020: an OB with its entry at 4,012 counts, one at 4,025 does not.")
+smOld    = input.bool(false, "Only The Oldest OB Of The Leg", group = GRP_SM, tooltip = "Only the oldest valid OB of each leg (usually the one at the start of the leg) can trade. Once it is touched, no other OB of that leg trades.")
+smStr    = input.bool(false, "Only STRONG BOS / CHOCH (inducement taken first)", group = GRP_SM, tooltip = "ON: a BOS or CHOCH of any structure counts only when the inducement (IDM) of the broken level was swept before the break. OFF (default): every BOS / CHOCH counts. A break that does not count leaves the previous leg in place.")
+smSwp    = input.bool(true, "Ignore A BOS / CHOCH That Is Only A Sweep On The Higher Timeframe", group = GRP_SM, tooltip = "ON (default): after a BOS / CHOCH the setup waits for the higher-timeframe candle the break belongs to. If that candle CLOSES beyond the broken level, the break is real and its leg can trade; if it closes back inside, it was only a liquidity sweep and the break is ignored (the previous leg stays). While it waits, that structure arms nothing.\nOFF: every break counts at once.")
+smSwTf   = input.string("Auto - next timeframe up", "  - Higher Timeframe", options = ["Auto - next timeframe up", "5 minutes", "15 minutes", "1 hour", "4 hours", "1 day"], group = GRP_SM, tooltip = "Auto: 1m -> 5m, 5m -> 15m, 15m -> 1h, 1h -> 4h, 4h -> 1D. A timeframe that is not above the chart's switches the check off.")
+smEntIn  = input.string("OB near edge", "OB Entry (limit order)", options = ["OB near edge", "FVG near edge", "FVG 50%"], group = GRP_SM, tooltip = "OB NEAR EDGE (default): the high of a bullish OB, the low of a bearish OB.\nFVG NEAR EDGE: candle 3's low (bullish) / high (bearish) - the first edge of the gap that price reaches.\nFVG 50%: the middle of the gap.")
+smStpIn  = input.string("OB far edge", "OB Stop", options = ["OB far edge", "FVG far edge"], group = GRP_SM, tooltip = "OB FAR EDGE (default): the low of a bullish OB, the high of a bearish OB.\nFVG FAR EDGE: the far side of the gap (= the OB's near edge) - use it with an FVG entry, or add a buffer.\nThe targets TP1 - TP4 are R multiples of this stop (TARGETS, EXIT AND STOP MOVES).")
+smUnit   = input.string("Price", "Unit Of The Stop Buffer And The Minimum FVG Size", options = ["Price", "Pips", "% of price"], group = GRP_SM)
+smPip    = input.float(0.0, "  - Pip Size (0 = auto: gold 0.1, silver 0.01, forex 0.0001, JPY 0.01, else 10 x tick)", minval = 0.0, step = 0.00001, group = GRP_SM)
+smBuf    = input.float(0.0, "Stop Buffer Beyond The Edge", minval = 0.0, step = 0.01, group = GRP_SM)
+smAlt    = input.bool(false, "Alternate Rule: A BOS Is Valid Only After The IDM", group = GRP_SM, tooltip = "OFF (default) = the default structure. ON = a body close beyond the trend-side level only makes a valid BOS once that pivot's inducement (IDM) was taken; until then the break is ignored. CHOCH flips are never gated.")
+smPivK   = input.int(1, "Internal Pivot Strength (candles before the swing)", minval = 1, maxval = 5, group = GRP_SM, tooltip = "1 (default) = off. 2 - 5: for a swing high to become an internal / inner level, the previous N candles must not print a higher high (lows: a lower low), so only well-separated swings become levels.")
+smPbBody = input.bool(false, "Pullback Rule 1: Bodies Bigger Than Their Longest Wick", group = GRP_SM, tooltip = "OFF (default) = the normal three-candle pullback that confirms a swing. ON = each of the three candles must also have a body bigger than its own longest wick (a long-wicked candle does not count and does not reset the count). Fewer swings, so fewer BOS / CHOCH.")
+smPbRef  = input.bool(false, "Pullback Rule 2: Close Beyond The Previous BODY (adds rule 1)", group = GRP_SM, tooltip = "OFF (default) = each pullback candle closes beyond the previous pullback candle's WICK. ON = beyond its BODY instead, and the body rule above applies to all three candles.")
+smPbSwp  = input.bool(false, "Pullback Rule 3: Two Candles Once The Opposite Level Is Taken", group = GRP_SM, tooltip = "OFF (default) = three counted pullback candles always. ON = two are enough once the pullback has traded through the live level on the other side (main: the opposite main level; internal and inner: the internal one).")
+float  smPipSz = smPip > 0 ? smPip : str.contains(syminfo.ticker, "XAU") or str.contains(syminfo.ticker, "GOLD") ? 0.1 : str.contains(syminfo.ticker, "XAG") or str.contains(syminfo.ticker, "SILVER") ? 0.01 : syminfo.type == "forex" ? (syminfo.currency == "JPY" ? 0.01 : 0.0001) : 10 * syminfo.mintick
+int    smCs    = timeframe.in_seconds(timeframe.period)
+string smTf    = smSwTf == "5 minutes" ? "5" : smSwTf == "15 minutes" ? "15" : smSwTf == "1 hour" ? "60" : smSwTf == "4 hours" ? "240" : smSwTf == "1 day" ? "D" : smCs < 300 ? "5" : smCs < 900 ? "15" : smCs < 3600 ? "60" : smCs < 14400 ? "240" : smCs < 86400 ? "D" : smCs < 604800 ? "W" : "M"
+bool   smSwOn  = smSwp and timeframe.in_seconds(smTf) > smCs
+int    smSwEnd = time_close(smSwOn ? smTf : timeframe.period)
+
+type SmTr      // the three-candle pullback swing tracker
+    bool  isHigh
+    float potential
+    int   potentialBar
+    int   count = 0
+    float refLevel
+    bool  swept = false
+
+type SmLn      // a main structure level (ceiling / floor) with its sweep, reference and inducement (IDM)
+    int   x1
+    float price
+    int   sid
+    int   born
+    float swpP
+    int   swpB
+    float refP
+    float idmP
+    int   idmB
+    bool  idmHit = false
+    bool  swpT = false
+
+type SmLv      // the internal (1) or inner (2) structure: trend, anchor, ceiling (c) and floor (f)
+    int   tr = 0
+    int   anc
+    float cP
+    int   cB
+    int   cBorn
+    float cSwp
+    int   cSwpB
+    bool  cSwpT = false
+    float cRef
+    float cIdmP
+    bool  cIdmHit = false
+    float fP
+    int   fB
+    int   fBorn
+    float fSwp
+    int   fSwpB
+    bool  fSwpT = false
+    float fRef
+    float fIdmP
+    bool  fIdmHit = false
+
+type SmLg      // a structure's leg: direction, start bar, break bar, HTF close time, oldest OB, start price, extreme, broken level
+    int   d = 0
+    int   s = 0
+    int   k = 0
+    int   t = 0
+    int   o = -1
+    float p = 0.0
+    float x = 0.0
+    float l = 0.0
+
+type SmOb      // an order block waiting for its entry
+    int   uid
+    int   d
+    int   b1
+    float ent
+    float sl
+
+type SmSt      // the whole SMC engine
+    array<float> bufHi
+    array<float> bufLo
+    array<int>   bufDir
+    array<int>   msLoB
+    array<float> msLoP
+    array<int>   msHiB
+    array<float> msHiP
+    array<int>   mnHiB
+    array<int>   mnLoB
+    array<float> pvHiP
+    array<int>   pvHiB
+    array<float> pvLoP
+    array<int>   pvLoB
+    SmTr  hiT
+    SmTr  loT
+    SmTr  aHiT
+    SmTr  aLoT
+    bool  huntHi = true
+    bool  huntLo = true
+    float lastAHiP
+    float lastALoP
+    int   trendDir = 0
+    SmLn  ceilS
+    SmLn  florS
+    float allHi
+    float allLo
+    SmLv  iL
+    SmLv  nL
+    array<SmLg> lgC
+    array<SmLg> lgN
+    array<SmOb> obA
+    int   uid = 0
+
+var SmSt sm = SmSt.new(bufHi = array.new_float(), bufLo = array.new_float(), bufDir = array.new_int(), msLoB = array.new_int(), msLoP = array.new_float(), msHiB = array.new_int(), msHiP = array.new_float(), mnHiB = array.new_int(), mnLoB = array.new_int(), pvHiP = array.new_float(), pvHiB = array.new_int(), pvLoP = array.new_float(), pvLoB = array.new_int(), hiT = SmTr.new(true), loT = SmTr.new(false), aHiT = SmTr.new(true), aLoT = SmTr.new(false), iL = SmLv.new(), nL = SmLv.new(), lgC = array.from(SmLg.new(), SmLg.new(), SmLg.new()), lgN = array.from(SmLg.new(), SmLg.new(), SmLg.new()), obA = array.new<SmOb>())
+
+// the swing tracker on this bar: a new extreme restarts the count; three pullback candles (two after a sweep with rule 3) confirm the extreme
+f_smUpd(SmTr t, float swpLvl) =>
+    float _cfP  = na
+    int   _cfB  = na
+    float _pbBd = math.abs(close - open)
+    float _pbWk = math.max(high - math.max(open, close), math.min(open, close) - low)
+    bool  _pb   = (t.isHigh ? close < open : close > open) and (not (smPbBody or smPbRef) or _pbBd > _pbWk)
+    float _pbRf = smPbRef ? (t.isHigh ? math.min(open, close) : math.max(open, close)) : (t.isHigh ? low : high)
+    if na(t.potential) or (t.isHigh ? high >= t.potential : low <= t.potential)
+        t.potential    := t.isHigh ? high : low
+        t.potentialBar := bar_index
+        t.count        := _pb ? 1 : 0
+        t.refLevel     := _pb ? _pbRf : na
+        t.swept        := false
+    else
+        if not na(swpLvl) and (t.isHigh ? low < swpLvl : high > swpLvl)
+            t.swept := true
+        if _pb
+            bool _bey = t.isHigh ? close < t.refLevel : close > t.refLevel
+            if t.count == 0
+                t.count    := 1
+                t.refLevel := _pbRf
+            else if t.count == 1 and _bey and not t.swept
+                t.count    := 2
+                t.refLevel := _pbRf
+            else if _bey
+                _cfP := t.potential
+                _cfB := t.potentialBar
+                t.potential    := t.isHigh ? high : low
+                t.potentialBar := bar_index
+                t.count        := 1
+                t.refLevel     := _pbRf
+                t.swept        := false
+    [_cfP, _cfB]
+
+// the highest high (findHigh) / lowest low of the bars after fromBar up to the previous bar (inc: up to this bar); a tie goes to the later bar
+f_smRet(int fromBar, bool findHigh, bool inc) =>
+    int   _sz   = sm.bufLo.size()
+    int   _jEnd = inc ? _sz - 1 : _sz - 2
+    float _p    = na
+    int   _b    = na
+    if _jEnd >= 0
+        array<float> _src = findHigh ? sm.bufHi : sm.bufLo
+        for j = math.max(0, math.min(fromBar - bar_index + _sz, _jEnd)) to _jEnd
+            float _v = _src.get(j)
+            if na(_p) or (findHigh ? _v >= _p : _v <= _p)
+                _p := _v
+                _b := bar_index - _sz + 1 + j
+    [_p, _b]
+
+// restart a tracker from an earlier extreme (its candle decides the first pullback count) / from this bar
+f_smRearm(SmTr t, float p, int b) =>
+    int  _sz  = sm.bufHi.size()
+    int  _idx = b - bar_index + _sz - 1
+    int  _dr  = not na(b) and _idx >= 0 and _idx <= _sz - 1 ? sm.bufDir.get(_idx) : 0
+    bool _pb  = t.isHigh ? _dr == -1 : _dr == 1
+    t.potential    := p
+    t.potentialBar := b
+    t.count        := _pb ? 1 : 0
+    t.refLevel     := _pb ? (t.isHigh ? sm.bufLo.get(_idx) : sm.bufHi.get(_idx)) : na
+    t.swept        := false
+f_smHere(SmTr t) =>
+    bool _pb = t.isHigh ? close < open : close > open
+    t.potential    := t.isHigh ? high : low
+    t.potentialBar := bar_index
+    t.count        := _pb ? 1 : 0
+    t.refLevel     := _pb ? (t.isHigh ? low : high) : na
+    t.swept        := false
+
+// internal pivot strength: none of the k bars before the pivot goes beyond it
+f_smIsSw(int pb, bool isHigh, int k) =>
+    int  _sz  = sm.bufHi.size()
+    int  _idx = pb - bar_index + _sz - 1
+    bool _ok  = not na(pb) and _idx - k >= 0 and _idx <= _sz - 1
+    if _ok
+        float _p = isHigh ? sm.bufHi.get(_idx) : sm.bufLo.get(_idx)
+        for j = 1 to k
+            float _v = isHigh ? sm.bufHi.get(_idx - j) : sm.bufLo.get(_idx - j)
+            if isHigh ? _v > _p : _v < _p
+                _ok := false
+    _ok
+
+// a sweep high / low that was itself confirmed as a pivot
+f_smConf(array<int> arrB, int swpB) =>
+    bool _ok = false
+    int  _n  = arrB.size()
+    if not na(swpB) and _n > 0
+        for i = _n - 1 to 0
+            int _cb = arrB.get(i)
+            if _cb == swpB
+                _ok := true
+                break
+            if _cb < swpB
+                break
+    _ok
+
+// the inducement (IDM) of a level at bar pivB: the last minor swing before it (a low for a ceiling), and whether price already took it
+f_smIdm(int pivB, bool isCeil) =>
+    array<int>   _aB = isCeil ? sm.msLoB : sm.msHiB
+    array<float> _aP = isCeil ? sm.msLoP : sm.msHiP
+    float _ip  = na
+    int   _ib  = na
+    bool  _hit = false
+    int   _n   = _aB.size()
+    if _n > 0
+        for i = _n - 1 to 0
+            if _aB.get(i) < pivB
+                _ip := _aP.get(i)
+                _ib := _aB.get(i)
+                break
+    if not na(_ip)
+        [_xp, _xb] = f_smRet(pivB, not isCeil, false)
+        _hit := (not na(_xp) and (isCeil ? _xp < _ip : _xp > _ip)) or (isCeil ? low < _ip : high > _ip)
+    [_ip, _ib, _hit]
+
+// a new main level (sid 0 / 2 ceiling, 1 / 3 floor) with its inducement
+f_smLn(float p, int b, int sid) =>
+    SmLn _ln = SmLn.new(b, p, sid, bar_index)
+    [_ip, _ib, _hit] = f_smIdm(b, sid == 0 or sid == 2)
+    _ln.idmP   := _ip
+    _ln.idmB   := _ib
+    _ln.idmHit := _hit
+    _ln
+
+// a BOS / CHOCH of structure k (0 main, 1 internal, 2 inner) starts its leg: confirmed now, or after the higher-timeframe candle closes beyond
+f_smLgSet(SmSt s, int k, int d, int sb, float sp, float lvl, bool strong) =>
+    if not na(sb) and not na(sp) and (strong or not smStr)
+        [_xp, _xb] = f_smRet(sb - 1, d == 1, true)
+        array.set(smSwOn ? s.lgN : s.lgC, k, SmLg.new(d, sb, bar_index, smSwEnd, -1, sp, nz(_xp, d == 1 ? high : low), lvl))
+    true
+
+// the internal (k 1) / inner (k 2) structure on this bar; true on its BOS / CHOCH
+f_smLv(SmSt s, SmLv v, int k, int anchor, bool blocked, float aPhP, int aPhB, float aPlP, int aPlB) =>
+    bool _evt = false
+    if na(v.anc) and not na(anchor)
+        v.anc := anchor
+        if na(v.cP) and s.pvHiB.size() > 0
+            for j = 0 to s.pvHiB.size() - 1
+                int _jb = s.pvHiB.get(j)
+                if _jb > v.anc and close < s.pvHiP.get(j) and (smPivK <= 1 or f_smIsSw(_jb, true, smPivK))
+                    v.cP    := s.pvHiP.get(j)
+                    v.cB    := _jb
+                    v.cBorn := bar_index
+                    [_ip1, _ib1, _ih1] = f_smIdm(_jb, true)
+                    v.cIdmP   := _ip1
+                    v.cIdmHit := _ih1
+                    break
+        if na(v.fP) and s.pvLoB.size() > 0
+            for j = 0 to s.pvLoB.size() - 1
+                int _jb2 = s.pvLoB.get(j)
+                if _jb2 > v.anc and close > s.pvLoP.get(j) and (smPivK <= 1 or f_smIsSw(_jb2, false, smPivK))
+                    v.fP    := s.pvLoP.get(j)
+                    v.fB    := _jb2
+                    v.fBorn := bar_index
+                    [_ip2, _ib2, _ih2] = f_smIdm(_jb2, false)
+                    v.fIdmP   := _ip2
+                    v.fIdmHit := _ih2
+                    break
+    if not blocked and not na(v.anc)
+        if not na(aPhP) and aPhB > v.anc and close < aPhP and (smPivK <= 1 or f_smIsSw(aPhB, true, smPivK)) and na(v.cP)
+            v.cP    := aPhP
+            v.cB    := aPhB
+            v.cBorn := bar_index
+            v.cSwp  := na
+            v.cSwpB := na
+            v.cRef  := na
+            [_ip3, _ib3, _ih3] = f_smIdm(aPhB, true)
+            v.cIdmP   := _ip3
+            v.cIdmHit := _ih3
+        if not na(aPlP) and aPlB > v.anc and close > aPlP and (smPivK <= 1 or f_smIsSw(aPlB, false, smPivK)) and na(v.fP)
+            v.fP    := aPlP
+            v.fB    := aPlB
+            v.fBorn := bar_index
+            v.fSwp  := na
+            v.fSwpB := na
+            v.fRef  := na
+            [_ip4, _ib4, _ih4] = f_smIdm(aPlB, false)
+            v.fIdmP   := _ip4
+            v.fIdmHit := _ih4
+        if not na(v.cP) and not v.cIdmHit and not na(v.cIdmP) and low < v.cIdmP
+            v.cIdmHit := true
+        if not na(v.fP) and not v.fIdmHit and not na(v.fIdmP) and high > v.fIdmP
+            v.fIdmHit := true
+        if not na(v.cP) and not na(v.cBorn) and bar_index > v.cBorn
+            if close > v.cP and (v.tr != 1 or not smAlt or v.cIdmHit or na(v.cIdmP))
+                _evt := true
+                [_rpU, _rbU] = f_smRet(v.cB, false, true)
+                f_smLgSet(s, k, 1, _rbU, _rpU, v.cP, v.cIdmHit)
+                if not na(_rpU)
+                    v.fP    := _rpU
+                    v.fB    := _rbU
+                    v.fBorn := bar_index
+                    v.fSwp  := na
+                    v.fSwpB := na
+                    v.fRef  := na
+                    [_ip5, _ib5, _ih5] = f_smIdm(_rbU, false)
+                    v.fIdmP   := _ip5
+                    v.fIdmHit := _ih5
+                v.tr      := 1
+                v.cP      := na
+                v.cB      := na
+                v.cBorn   := na
+                v.cSwp    := na
+                v.cSwpB   := na
+                v.cRef    := na
+                v.cIdmP   := na
+                v.cIdmHit := false
+            else
+                if high > v.cP
+                    if na(v.cRef)
+                        [_rfU, _rfbU] = f_smRet(v.cB, false, false)
+                        v.cRef := _rfU
+                    if na(v.cSwp) or high > v.cSwp
+                        v.cSwp  := high
+                        v.cSwpB := bar_index
+                        v.cSwpT := false
+                    if smAlt and not v.cIdmHit and not na(v.cIdmP) and close > v.cP and not na(v.cSwp)
+                        int _amB = v.cSwpB
+                        v.cP    := v.cSwp
+                        v.cB    := _amB
+                        v.cBorn := bar_index
+                        v.cSwp  := na
+                        v.cSwpB := na
+                        v.cSwpT := false
+                        v.cRef  := na
+                        [_ip6, _ib6, _ih6] = f_smIdm(_amB, true)
+                        v.cIdmP   := _ip6
+                        v.cIdmHit := _ih6
+                if not na(v.cSwpB) and v.cSwpB == bar_index and v.tr == 1 and not na(v.cRef) and low < v.cRef
+                    v.cSwpT := true
+                if v.tr == 1 and not na(v.cSwp) and not na(v.cRef) and low < v.cRef and (not v.cSwpT or f_smConf(s.pvHiB, v.cSwpB))
+                    v.cP    := v.cSwp
+                    v.cBorn := bar_index
+                    v.cSwp  := na
+                    v.cSwpB := na
+                    v.cRef  := na
+                    [_ip7, _ib7, _ih7] = f_smIdm(v.cB, true)
+                    v.cIdmP   := _ip7
+                    v.cIdmHit := _ih7
+        if not na(v.fP) and not na(v.fBorn) and bar_index > v.fBorn
+            if close < v.fP and (v.tr != -1 or not smAlt or v.fIdmHit or na(v.fIdmP))
+                _evt := true
+                [_rpD, _rbD] = f_smRet(v.fB, true, true)
+                f_smLgSet(s, k, -1, _rbD, _rpD, v.fP, v.fIdmHit)
+                if not na(_rpD)
+                    v.cP    := _rpD
+                    v.cB    := _rbD
+                    v.cBorn := bar_index
+                    v.cSwp  := na
+                    v.cSwpB := na
+                    v.cRef  := na
+                    [_ip8, _ib8, _ih8] = f_smIdm(_rbD, true)
+                    v.cIdmP   := _ip8
+                    v.cIdmHit := _ih8
+                v.tr      := -1
+                v.fP      := na
+                v.fB      := na
+                v.fBorn   := na
+                v.fSwp    := na
+                v.fSwpB   := na
+                v.fRef    := na
+                v.fIdmP   := na
+                v.fIdmHit := false
+            else
+                if low < v.fP
+                    if na(v.fRef)
+                        [_rfD, _rfbD] = f_smRet(v.fB, true, false)
+                        v.fRef := _rfD
+                    if na(v.fSwp) or low < v.fSwp
+                        v.fSwp  := low
+                        v.fSwpB := bar_index
+                        v.fSwpT := false
+                    if smAlt and not v.fIdmHit and not na(v.fIdmP) and close < v.fP and not na(v.fSwp)
+                        int _amB2 = v.fSwpB
+                        v.fP    := v.fSwp
+                        v.fB    := _amB2
+                        v.fBorn := bar_index
+                        v.fSwp  := na
+                        v.fSwpB := na
+                        v.fSwpT := false
+                        v.fRef  := na
+                        [_ip9, _ib9, _ih9] = f_smIdm(_amB2, false)
+                        v.fIdmP   := _ip9
+                        v.fIdmHit := _ih9
+                if not na(v.fSwpB) and v.fSwpB == bar_index and v.tr == -1 and not na(v.fRef) and high > v.fRef
+                    v.fSwpT := true
+                if v.tr == -1 and not na(v.fSwp) and not na(v.fRef) and high > v.fRef and (not v.fSwpT or f_smConf(s.pvLoB, v.fSwpB))
+                    v.fP    := v.fSwp
+                    v.fBorn := bar_index
+                    v.fSwp  := na
+                    v.fSwpB := na
+                    v.fRef  := na
+                    [_ip10, _ib10, _ih10] = f_smIdm(v.fB, false)
+                    v.fIdmP   := _ip10
+                    v.fIdmHit := _ih10
+    _evt
+
+// the structure engine on a closed bar (lo1 / lo2 / hi1 / hi2 = low[1] / low[2] / high[1] / high[2])
+f_smEng(SmSt s, float lo1, float lo2, float hi1, float hi2) =>
+    s.bufHi.push(high)
+    s.bufLo.push(low)
+    s.bufDir.push(close > open ? 1 : close < open ? -1 : 0)
+    int _bsz = s.bufHi.size()
+    if _bsz > 5150
+        s.bufHi  := array.copy(array.slice(s.bufHi, _bsz - 4900, _bsz))
+        s.bufLo  := array.copy(array.slice(s.bufLo, _bsz - 4900, _bsz))
+        s.bufDir := array.copy(array.slice(s.bufDir, _bsz - 4900, _bsz))
+    s.allHi := na(s.allHi) ? high : math.max(s.allHi, high)
+    s.allLo := na(s.allLo) ? low : math.min(s.allLo, low)
+    if bar_index >= 2
+        if lo1 < lo2 and lo1 < low
+            s.msLoB.push(bar_index - 1)
+            s.msLoP.push(lo1)
+            if s.msLoB.size() > 200
+                s.msLoB.shift()
+                s.msLoP.shift()
+        if hi1 > hi2 and hi1 > high
+            s.msHiB.push(bar_index - 1)
+            s.msHiP.push(hi1)
+            if s.msHiB.size() > 200
+                s.msHiB.shift()
+                s.msHiP.shift()
+    SmLn _cS = s.ceilS
+    SmLn _fS = s.florS
+    SmLv _iL = s.iL
+    [_phP, _phB] = f_smUpd(s.hiT, smPbSwp and not na(_fS) ? _fS.price : na)
+    [_plP, _plB] = f_smUpd(s.loT, smPbSwp and not na(_cS) ? _cS.price : na)
+    if not na(_phP)
+        s.mnHiB.push(_phB)
+        if s.mnHiB.size() > 300
+            s.mnHiB.shift()
+    if not na(_plP)
+        s.mnLoB.push(_plB)
+        if s.mnLoB.size() > 300
+            s.mnLoB.shift()
+    // alternating swings (high, low, high ...) for the internal and inner structures
+    float _aPhP = na
+    int   _aPhB = na
+    float _aPlP = na
+    int   _aPlB = na
+    if s.huntHi
+        [_hp, _hb] = f_smUpd(s.aHiT, smPbSwp ? _iL.fP : na)
+        _aPhP := _hp
+        _aPhB := _hb
+    if s.huntLo
+        [_lp, _lb] = f_smUpd(s.aLoT, smPbSwp ? _iL.cP : na)
+        _aPlP := _lp
+        _aPlB := _lb
+    if not na(_aPhP)
+        s.huntHi   := false
+        s.huntLo   := true
+        s.lastAHiP := _aPhP
+        [_rlp, _rlb] = f_smRet(_aPhB, false, false)
+        bool _now = na(_rlp) or low <= _rlp
+        f_smRearm(s.aLoT, _now ? low : _rlp, _now ? bar_index : _rlb)
+    if not na(_aPlP)
+        s.huntLo   := false
+        s.huntHi   := true
+        s.lastALoP := _aPlP
+        [_rhp, _rhb] = f_smRet(_aPlB, true, false)
+        bool _nowH = na(_rhp) or high >= _rhp
+        f_smRearm(s.aHiT, _nowH ? high : _rhp, _nowH ? bar_index : _rhb)
+    if not s.huntHi and not na(s.lastAHiP) and high >= s.lastAHiP
+        s.huntHi := true
+        s.huntLo := false
+        f_smHere(s.aHiT)
+    else if not s.huntLo and not na(s.lastALoP) and low <= s.lastALoP
+        s.huntLo := true
+        s.huntHi := false
+        f_smHere(s.aLoT)
+    if not na(_aPhP)
+        s.pvHiP.push(_aPhP)
+        s.pvHiB.push(_aPhB)
+        if s.pvHiB.size() > 300
+            s.pvHiP.shift()
+            s.pvHiB.shift()
+    if not na(_aPlP)
+        s.pvLoP.push(_aPlP)
+        s.pvLoB.push(_aPlB)
+        if s.pvLoB.size() > 300
+            s.pvLoP.shift()
+            s.pvLoB.shift()
+    // main structure: adopt the levels, inducement, BOS / CHOCH, sweeps
+    if not na(_phP)
+        bool _cSw = false
+        bool _cEq = false
+        if not na(_cS)
+            _cSw := not na(_cS.swpP)
+            _cEq := _phP == _cS.price
+        if s.trendDir == 0 ? (_phP >= s.allHi and not _cSw and not _cEq) : na(_cS)
+            _cS := f_smLn(_phP, _phB, s.trendDir == -1 ? 2 : 0)
+    if not na(_plP)
+        bool _fSw = false
+        bool _fEq = false
+        if not na(_fS)
+            _fSw := not na(_fS.swpP)
+            _fEq := _plP == _fS.price
+        if s.trendDir == 0 ? (_plP <= s.allLo and not _fSw and not _fEq) : na(_fS)
+            _fS := f_smLn(_plP, _plB, s.trendDir == 1 ? 3 : 1)
+    if not na(_cS) and not _cS.idmHit and not na(_cS.idmP) and low < _cS.idmP
+        _cS.idmHit := true
+    if not na(_fS) and not _fS.idmHit and not na(_fS.idmP) and high > _fS.idmP
+        _fS.idmHit := true
+    bool _evM = false
+    if not na(_cS) and bar_index > _cS.born
+        if close > _cS.price and (s.trendDir == -1 or not smAlt or _cS.idmHit or na(_cS.idmP))
+            _evM := true
+            [_rpC, _rbC] = f_smRet(_cS.x1, false, true)
+            f_smLgSet(s, 0, 1, _rbC, _rpC, _cS.price, _cS.idmHit)
+            if not na(_rpC)
+                _fS := f_smLn(_rpC, _rbC, 3)
+            s.trendDir := 1
+            _cS := na
+        else
+            if high > _cS.price
+                if na(_cS.swpP) or high > _cS.swpP
+                    _cS.swpP := high
+                    _cS.swpB := bar_index
+                    _cS.swpT := false
+                if smAlt and not _cS.idmHit and not na(_cS.idmP) and close > _cS.price and not na(_cS.swpP)
+                    _cS := f_smLn(_cS.swpP, _cS.swpB, _cS.sid)
+            if not na(_cS.swpP) and na(_cS.refP)
+                [_rfC, _rfbC] = f_smRet(_cS.x1, false, false)
+                _cS.refP := _rfC
+            if not na(_cS.swpB) and _cS.swpB == bar_index and s.trendDir == 1 and not na(_cS.refP) and low < _cS.refP
+                _cS.swpT := true
+            if s.trendDir == 1 and not na(_cS.swpP) and not na(_cS.refP) and low < _cS.refP and (not _cS.swpT or f_smConf(s.mnHiB, _cS.swpB))
+                _cS := f_smLn(_cS.swpP, _cS.x1, _cS.sid)
+    if not na(_fS) and bar_index > _fS.born
+        if close < _fS.price and (s.trendDir == 1 or not smAlt or _fS.idmHit or na(_fS.idmP))
+            _evM := true
+            [_rpF, _rbF] = f_smRet(_fS.x1, true, true)
+            f_smLgSet(s, 0, -1, _rbF, _rpF, _fS.price, _fS.idmHit)
+            if not na(_rpF)
+                _cS := f_smLn(_rpF, _rbF, 2)
+            s.trendDir := -1
+            _fS := na
+        else
+            if low < _fS.price
+                if na(_fS.swpP) or low < _fS.swpP
+                    _fS.swpP := low
+                    _fS.swpB := bar_index
+                    _fS.swpT := false
+                if smAlt and not _fS.idmHit and not na(_fS.idmP) and close < _fS.price and not na(_fS.swpP)
+                    _fS := f_smLn(_fS.swpP, _fS.swpB, _fS.sid)
+            if not na(_fS.swpP) and na(_fS.refP)
+                [_rfF, _rfbF] = f_smRet(_fS.x1, true, false)
+                _fS.refP := _rfF
+            if not na(_fS.swpB) and _fS.swpB == bar_index and s.trendDir == -1 and not na(_fS.refP) and high > _fS.refP
+                _fS.swpT := true
+            if s.trendDir == -1 and not na(_fS.swpP) and not na(_fS.refP) and high > _fS.refP and (not _fS.swpT or f_smConf(s.mnLoB, _fS.swpB))
+                _fS := f_smLn(_fS.swpP, _fS.x1, _fS.sid)
+    s.ceilS := _cS
+    s.florS := _fS
+    // internal structure, anchored at the main trend-side level; inner structure, anchored at the internal one
+    int _iAnc = na
+    if s.trendDir == 1
+        if not na(_cS)
+            _iAnc := _cS.x1
+    else if s.trendDir == -1
+        if not na(_fS)
+            _iAnc := _fS.x1
+    if _evM
+        s.iL := SmLv.new()
+    bool _evI = f_smLv(s, s.iL, 1, _iAnc, _evM, _aPhP, _aPhB, _aPlP, _aPlB)
+    SmLv _iv = s.iL
+    int _nAnc = na
+    if _iv.tr == 1
+        if not na(_iv.cB)
+            _nAnc := _iv.cB
+    else if _iv.tr == -1
+        if not na(_iv.fB)
+            _nAnc := _iv.fB
+    if _evM or _evI
+        s.nL := SmLv.new()
+    f_smLv(s, s.nL, 2, _nAnc, _evM or _evI, _aPhP, _aPhB, _aPlP, _aPlB)
+
+f_smDist(float v, float ref) => smUnit == "Pips" ? v * smPipSz : smUnit == "% of price" ? ref * v / 100.0 : v
+// an OB counts for structure k: the same direction as its last confirmed BOS / CHOCH, formed in its leg
+f_smIn(SmSt s, SmOb o, int k) =>
+    SmLg _g = s.lgC.get(k)
+    _g.d == o.d and o.b1 >= _g.s and (smAft or o.b1 <= _g.k)
+f_smSup(SmSt s, SmOb o) =>
+    bool _ok = smNone
+    if not smNone
+        for k = 0 to 2
+            SmLg _g = s.lgC.get(k)
+            SmLg _n = s.lgN.get(k)
+            if (k == 0 ? smMain : k == 1 ? smInt : smInn) and _n.d == 0 and f_smIn(s, o, k) and (not smDisc or o.d * (_g.x - (_g.x - _g.p) * smPct / 100.0 - o.ent) >= 0) and (not smOld or _g.o == o.uid)
+                _ok := true
+                break
+    _ok
+
+// the legs, the OB list and this bar's choice: the tradable OB nearest to the close -> [direction (0 = none), entry, stop]
+f_smOb(SmSt s, bool up, bool dn, float t1h, float l1l, float pc1) =>
+    for k = 0 to 2
+        SmLg _g = s.lgN.get(k)
+        if _g.d != 0
+            _g.x := _g.d == 1 ? math.max(_g.x, high) : math.min(_g.x, low)
+            bool _past = time >= _g.t
+            if na(_g.t) or _past or time_close >= _g.t
+                if na(_g.t) or _g.d * ((_past ? pc1 : close) - _g.l) > 0
+                    s.lgC.set(k, _g)
+                s.lgN.set(k, SmLg.new())
+        SmLg _c = s.lgC.get(k)
+        if _c.d != 0
+            _c.x := _c.d == 1 ? math.max(_c.x, high) : math.min(_c.x, low)
+    int _n = s.obA.size()
+    if _n > 0
+        for i = _n - 1 to 0
+            SmOb _o = s.obA.get(i)
+            if (_o.d == 1 ? low <= _o.ent : high >= _o.ent) or (smExp > 0 and bar_index - _o.b1 > smExp)
+                s.obA.remove(i)
+    while s.obA.size() > 150
+        s.obA.shift()
+    if up or dn
+        int   _d    = up ? 1 : -1
+        float _c3   = up ? low : high
+        float _near = up ? t1h : l1l
+        float _ent  = math.round_to_mintick(smEntIn == "OB near edge" ? _near : smEntIn == "FVG near edge" ? _c3 : (_near + _c3) / 2.0)
+        float _sb   = smStpIn == "OB far edge" ? (up ? l1l : t1h) : _near
+        float _sl   = math.round_to_mintick(_sb - _d * f_smDist(smBuf, _sb))
+        if _d * (_ent - _sl) > 0
+            s.obA.push(SmOb.new(s.uid, _d, bar_index - 2, _ent, _sl))
+            s.uid := s.uid + 1
+    if smOld
+        for k = 0 to 2
+            SmLg _g2 = s.lgC.get(k)
+            if _g2.d != 0 and _g2.o == -1
+                int _bb = na
+                for _o2 in s.obA
+                    if f_smIn(s, _o2, k) and (na(_bb) or _o2.b1 < _bb)
+                        _bb   := _o2.b1
+                        _g2.o := _o2.uid
+    int   _sig = 0
+    float _e   = na
+    float _s   = na
+    float _bd  = na
+    for _o3 in s.obA
+        if f_smSup(s, _o3) and (na(_bd) or math.abs(close - _o3.ent) < _bd)
+            _bd  := math.abs(close - _o3.ent)
+            _sig := _o3.d
+            _e   := _o3.ent
+            _s   := _o3.sl
+    [_sig, _e, _s]
+
+// the OB candles (this bar = candle 3) and this bar's SMC signal (closed bars only)
+bool  smIn3 = high <= high[1] and low >= low[1]
+float smGap = f_smDist(smMinF, close)
+bool  smUp  = close[2] < open[2] and low > high[2] and not smIn3 and (smEq ? low[1] >= low[2] : low[1] > low[2]) and (not smSwing or (smEq ? low[3] >= low[2] : low[3] > low[2])) and low - high[2] >= smGap
+bool  smDn  = close[2] > open[2] and high < low[2] and not smIn3 and (smEq ? high[1] <= high[2] : high[1] < high[2]) and (not smSwing or (smEq ? high[3] <= high[2] : high[3] < high[2])) and low[2] - high >= smGap
+int   smSig = 0
+float smEnt = na
+float smStp = na
+if barstate.isconfirmed
+    f_smEng(sm, low[1], low[2], high[1], high[2])
+    [_qSig, _qEnt, _qStp] = f_smOb(sm, smUp, smDn, high[2], low[2], nz(close[1], close))
+    smSig := _qSig
+    smEnt := _qEnt
+    smStp := _qStp

@@ -1,0 +1,11 @@
+== alt_int_inn: EA bars 24685, twin bars 24686, common 24685, EA picks 15017, mismatches 0
+== str_old_int: EA bars 24685, twin bars 24686, common 24685, EA picks 9799, mismatches 0
+== disc_aft_inn: EA bars 24685, twin bars 24686, common 24685, EA picks 5136, mismatches 0
+== pb3_pb2_piv3_int: EA bars 24685, twin bars 24686, common 24685, EA picks 12241, mismatches 0
+== pb1_pb3_inn_nomain: EA bars 24685, twin bars 24686, common 24685, EA picks 9458, mismatches 0
+== swp0_mid_fvgstp_buf_exp: EA bars 24685, twin bars 24686, common 24685, EA picks 4509, mismatches 0
+== none_noswing_noeq_minf: EA bars 24685, twin bars 24686, common 24685, EA picks 24407, mismatches 0
+== h1_fvgnear_pips: EA bars 24685, twin bars 24686, common 24685, EA picks 4385, mismatches 0
+== pct_h4_str_disc: EA bars 24685, twin bars 24686, common 24685, EA picks 6195, mismatches 0
+== m5htf_alt_old: EA bars 24685, twin bars 24686, common 24685, EA picks 8767, mismatches 0
+== d1htf_pct30_int_inn: EA bars 24685, twin bars 24686, common 24685, EA picks 9801, mismatches 0
