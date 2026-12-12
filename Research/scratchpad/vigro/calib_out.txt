@@ -1,0 +1,6 @@
+real 2025 (20000 five-minute bars): sum of 1-min ranges / 5-min range: mean 2.275 median 2.235 | share of 1-min ranges >= $1: 0.631
+kappa 0.70: mean 2.142 median 2.131 | share >= $1: 0.575
+kappa 0.75: mean 2.212 median 2.200 | share >= $1: 0.592
+kappa 0.80: mean 2.282 median 2.272 | share >= $1: 0.607
+kappa 0.85: mean 2.345 median 2.340 | share >= $1: 0.618
+kappa 0.90: mean 2.415 median 2.408 | share >= $1: 0.632

@@ -1352,6 +1352,16 @@ Other gold findings:
     Independent re-scoring (sonnet agent, own code) confirmed the accuracy numbers exactly. EA on the simulator 2024-26 (`obt/run_eacheck*.sh`,
     Sniper only, default filters): win rate 57.0 % (426) -> 62.6 % (655) with Volume 80 + Stop Buffer 0.3; recovery off ($50): -$1,173 -> +$1,343.
 
+62. **VIGRO-PRO EA V7 (7.77) backtest from its input photos, gold 2 Jan - 2 Oct 2026 (asked 2026-12-12).** No source: rules rebuilt from the
+    input names (`Research/scratchpad/vigro/CHECKPOINT.md`). `vigro_bt.py` (M15/M30/H1/H4 signals: EMA 20 > 50, close > EMA 200 and > EMA 20,
+    RSI < 70, MACD >= signal; stop order 200 pips ($20) away while the signal holds, SL 500 pips, trailing 10/10 pips, one per timeframe, 60-min /
+    3-candle pause, session 08-22; M1 path O-L-H-C / O-H-L-C or a random walk), `bridge.py` (random walk through exact O/H/L/C, high/low times from a
+    free walk), `calib.py` (noise 0.8 at 600 steps/min matches 2025's 1-min roughness inside 5-min bars: 2.28 vs 2.28), `test_vigro_bt.py` (30 hand
+    checks), `run_variants.py` -> `results.json`, `build_xlsx.py` -> `Research/deliverables/Gold_2026_VIGRO_PRO_EA_Backtest.xlsx` (3,721 formulas,
+    0 errors, sheet values = script). Main reading: 355 trades, 350 wins, 5 stop losses; 1-min candle model +$889, but 127 same-minute trades made
+    $495 of it; realistic path +$180 (5 seeds $169-$191, avg win $1.23 vs $3.26). Market entry instead of the stop order: realistic -$565. Finer
+    random paths lower the result (60 steps +$400, 240 +$240, 600 +$180): a $1 trailing stop on a random walk earns ~$1 a trade before momentum.
+
 ## 5. Gold pipeline: scripts in order (`$S/gold`)
 
 | Step | Command | Output | Time, 4 free cores |
