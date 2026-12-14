@@ -2039,25 +2039,35 @@ restart memory (EA), force-close / weekend / news, days, hours and kill zones. B
 (Pine) and `build_ea.py` (+ `build_ea2.py`, EA) from those files, so that code is the tested one, unchanged. Money settings and time
 filters are **off by default** (no loss recovery, every day and hour, no force-close or news window, spread and commission 0).
 
-- **Zone timeframe (grid off, default):** one leg, the chart's own timeframe by default; or 5m / 15m / 1h / 4h zones at or above the
-  chart's (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). A lower one is refused with a message.
-- **Grid (optional, off by default):** a checkbox per timeframe (5m, 15m, 1h ticked; 4h not). Every ticked timeframe at or above the
-  chart's is its own leg with its own trade and money state, at most three, the lowest first: on a 5m chart 5m + 15m + 1h (or only
-  5m + 15m, or 5m + 1h, as ticked); on a 15m chart 15m + 1h (+ 4h if ticked); on a 1h chart 1h (+ 4h).
-  - TradingView holds one net position, so its legs trade in the same direction at one time (a leg whose signal points the other
-    way waits).
-  - The EA holds a real trade per leg (magic + 0 / 1 / 2 / 3 for the 5m / 15m / 1h / 4h leg; a hedging account), and shows a table
-    per leg.
+- **Mode (v1.1, a dropdown):**
+  - **Single timeframe (default):** one leg, the "Zone Timeframe" input: Chart (default) or 1m / 3m / 5m / 15m / 30m / 1h / 2h / 4h
+    zones at or above the chart's (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). A lower one is refused with a message.
+  - **Ticked timeframes, one trade at a time:** one leg that trades the zones of every ticked timeframe at or above the chart's. On
+    each bar the newest zone's passing setup is the signal; a newer signal replaces a waiting limit; nothing new while a trade is open.
+    This is the old `Strong_OB_FVG_Strategy.pine`: on a 15m chart tick only 1h + 4h (that file traded only zones above the chart's
+    timeframe; its table also counted every signal, this one counts the trades taken).
+  - **Ticked timeframes, true grid:** every ticked timeframe at or above the chart's is its own leg with its own trade and money
+    state, at most three, the lowest first (on a 5m chart 5m + 15m + 1h, or as ticked).
+    - TradingView holds one net position, so its legs trade in the same direction at one time (a leg whose signal points the other
+      way waits).
+    - The EA holds a real trade per leg (magic + the timeframe index: 0 1m, 1 3m, 2 5m, 3 15m, 4 30m, 5 1h, 6 2h, 7 4h; a hedging
+      account), and shows a table per leg.
+- **Checkboxes:** 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h (5m, 15m, 1h ticked by default). 1m / 3m / 30m / 2h zones were not researched;
+  they use the 5m / 15m filter set (1h and 4h have their own).
 - **Signal:** exactly the Strong OB indicator's (zones one closed candle back, tap, displacement FVG within the window, limit at the
   gap's edge, stop at the zone's far edge, researched / custom / no EMA filters). A newer signal replaces a waiting limit; the limit
   lives the window (2 zone candles).
 
-Checks (December 2026): Pine parse, undefined-name, shadow, inline and strategy lints all 0. EA: `mq5check` 0 errors 0 warnings.
-On the broker simulator (FxPro gold M1, Jun - Oct 2026, and Dec 2023 - Oct 2026) every EA setup equals the Python twin
-(`sobpine/ea_twin.py`), which equals `pine_twin.py` (= the research): 1h zones on M5 1,387 of 1,387 (327 passed the filters);
-Jun - Oct 2026: 1h / M5 145, chart zones / M5 267, 4h / M15 43, custom filters / M15 82, grid M5 (5m 267, 15m 242, 1h 145), grid M15
-(15m 82, 1h 55, 4h 43), all equal, filter verdicts too. Restarts, new inputs, timeframe switches and the money / time settings ran
-without errors. Zones traded on their own chart timeframe (e.g. 5m zones on a 5m chart) were not part of the research.
+Checks (v1.1, December 2026): Pine parse, undefined-name, shadow, inline and strategy lints all 0. EA: `mq5check` 0 errors 0
+warnings. On the broker simulator (FxPro gold M1, Jun - Oct 2026) every EA setup equals the Python twin (`sobpine/ea_twin.py`, which
+equals `pine_twin.py` = the research), in the same order, filter verdicts too:
+- single 1h zones on M5: 145 (33 passed), unchanged from v1.0;
+- one trade at a time: M15 chart with 1h + 4h ticked 98 setups (55 + 43), M5 with 5m + 15m + 1h 654, M1 with 3m + 5m + 15m + 30m 4,245;
+  every armed setup (14, 109 and 947) is that bar's newest passing setup, with its own timeframe's window;
+- true grid: M5 with 30m + 2h + 4h (202 / 119 / 65, magic 260618 / 260620 / 260621), M1 with 1m + 3m + 5m (1,613 / 1,480 / 1,419,
+  magic 260614 / 15 / 16).
+Restarts, re-inits, timeframe switches and the money / time settings ran without errors. Zones traded on their own chart timeframe and
+1m / 3m / 30m / 2h zones were not part of the research.
 
 ## Same signals in the indicator, the strategy and the EA
 

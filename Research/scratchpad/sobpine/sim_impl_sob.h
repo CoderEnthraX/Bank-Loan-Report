@@ -133,9 +133,9 @@ extern "C" void sim_tick(long long t, double bid, double ask, int gmtoff)
    }
 }
 extern "C" char* getenv(const char*); extern "C" int atoi(const char*);
-extern "C" void sim_load_cap(int n) { if(getenv("SIMCHART")) { sim_tf_c = atoi(getenv("SIMCHART")); sim_tf = sim_tf_c; _Period = sim_tf == 15 ? PERIOD_M15 : sim_tf == 60 ? PERIOD_H1 : PERIOD_M5; } sim_b5 = new RtBar[n > 0 ? n : 1]; sim_b1 = new RtBar[n > 0 ? n : 1]; rt_bars = sim_b5; rt_n = 0; rt_tick = 0.01; _Digits = 2; _Point = 0.01; }
+extern "C" void sim_load_cap(int n) { if(getenv("SIMCHART")) { sim_tf_c = atoi(getenv("SIMCHART")); sim_tf = sim_tf_c; _Period = sim_tf == 1 ? PERIOD_M1 : sim_tf == 15 ? PERIOD_M15 : sim_tf == 60 ? PERIOD_H1 : PERIOD_M5; } sim_b5 = new RtBar[n > 0 ? n : 1]; sim_b1 = new RtBar[n > 0 ? n : 1]; rt_bars = sim_b5; rt_n = 0; rt_tick = 0.01; _Digits = 2; _Point = 0.01; }
 extern "C" void sim_set_tf(int m) { sim_tf = m; _Period = m == 1 ? PERIOD_M1 : m == 15 ? PERIOD_M15 : m == 60 ? PERIOD_H1 : PERIOD_M5; rt_bars = m != 1 ? sim_b5 : sim_b1; rt_n = m != 1 ? sim_n5 : sim_n1; }
-int PeriodSeconds(ENUM_TIMEFRAMES p) { return p == PERIOD_CURRENT ? sim_tf * 60 : p == PERIOD_M1 ? 60 : p == PERIOD_M5 ? 300 : p == PERIOD_M15 ? 900 : p == PERIOD_H1 ? 3600 : p == PERIOD_H4 ? 14400 : p == PERIOD_D1 ? 86400 : sim_tf * 60; }
+int PeriodSeconds(ENUM_TIMEFRAMES p) { return p == PERIOD_CURRENT ? sim_tf * 60 : p == PERIOD_M1 ? 60 : p == PERIOD_M3 ? 180 : p == PERIOD_M5 ? 300 : p == PERIOD_M15 ? 900 : p == PERIOD_M30 ? 1800 : p == PERIOD_H1 ? 3600 : p == PERIOD_H2 ? 7200 : p == PERIOD_H4 ? 14400 : p == PERIOD_D1 ? 86400 : sim_tf * 60; }
 extern "C" int  sim_bars() { return rt_n; }
 // a close outside the EA: by hand (reason CLIENT 0 / MOBILE 1 / WEB 2) or by another EA (reason EXPERT 3 with its magic number)
 extern "C" int sim_ext_close(int reason, long long magic) { for(int i = 0; i < sim_np; i++) if(sim_p[i].live) { sim_close(i, sim_p[i].vol, reason, (mql_long)magic); return 1; } return 0; }

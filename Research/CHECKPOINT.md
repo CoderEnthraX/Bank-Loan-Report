@@ -1490,3 +1490,9 @@ Pick rules:
     5m / 15m / 1h / 4h, legs = ticked TFs >= chart, max 3; money and time settings off by default; EA magic 260614 (+ TF index in the
     grid), prefixes SOB*/SOX*. Checks: Pine lints 0, mq5check 0/0; simulator (`sobpine/build_sob_sim.sh` + `sim_impl_sob.h`: adds
     M15 / H1 / H4 candles and SIMCHART=15) EA setups = `sobpine/ea_twin.py` = `pine_twin.py` in every config (1h/M5 full 1,387/1,387).
+70. **Strong OB grid v1.1: mode dropdown + 8 timeframes (asked 2026-12-14).** Mode = single timeframe (Zone Timeframe: chart / 1m 3m
+    5m 15m 30m 1h 2h 4h) / ticked timeframes one trade at a time (one leg, combined zone list, newest passing setup; = old
+    Strong_OB_FVG_Strategy with 1h + 4h ticked on M15) / ticked true grid (max 3 legs). Checkboxes 1m 3m 5m 15m 30m 1h 2h 4h. Filters by
+    seconds (1h, 4h own set; others the 5m / 15m set). Zone index 0..7 = 1m..4h, 8 chart; EA grid magic = base + index. EA: per-TF
+    arrays in CLeg + zone field k, trWin = the armed setup's window. Sim (`build_sob_sim.sh`, `sim_impl_sob.h`) adds M3 / M30 / H2 and
+    SIMCHART=1, prints SIMARM. ea_twin takes a TF list and checks SIMARM. All configs equal (see README), mq5check 0/0, Pine lints 0.

@@ -43,7 +43,7 @@ def func(sig, new=''):
 
 # ---------------------------------------------------------------- header
 HEADER = r'''//+------------------------------------------------------------------+
-//| StrongObFvgGridEA.mq5 (v1.0): the Strong Order Block + FVG       |
+//| StrongObFvgGridEA.mq5 (v1.1): the Strong Order Block + FVG       |
 //| setup in the full money framework of AuctionRetestSniperSmcEA     |
 //| (v7.0). TradingView twin: Strong_OB_FVG_Grid_Strategy.pine.      |
 //|                                                                  |
@@ -58,12 +58,15 @@ HEADER = r'''//+----------------------------------------------------------------
 //| zone's low. A close below the zone ends it. Optional EMA filters |
 //| (the researched set per timeframe by default).                   |
 //|                                                                  |
-//| GRID (optional, off by default): each ticked timeframe (5m, 15m, |
-//| 1h, 4h) at or above the chart's is its own leg, at most three:   |
-//| its own trade, loss recovery, money rules, table and magic       |
-//| number (magic + 0 / 1 / 2 / 3 for 5m / 15m / 1h / 4h; a hedging  |
-//| account). Grid off: one leg, the Zone timeframe input (default   |
-//| the chart's own candles, magic + 0).                             |
+//| MODE. Single timeframe (default): one leg, the Zone timeframe    |
+//| input (default the chart's own candles, magic + 0). One trade at |
+//| a time: one leg trading the zones of every ticked timeframe (1m, |
+//| 3m, 5m, 15m, 30m, 1h, 2h, 4h) at or above the chart's; the       |
+//| newest zone's passing setup is the signal (magic + 0). True      |
+//| grid: each ticked timeframe at or above the chart's is its own   |
+//| leg, at most three: its own trade, loss recovery, money rules,   |
+//| table and magic number (magic + the timeframe index: 0 1m, 1 3m, |
+//| 2 5m, 3 15m, 4 30m, 5 1h, 6 2h, 7 4h; a hedging account).        |
 //|                                                                  |
 //| SAME SIGNALS AS THE TRADINGVIEW FILE: ProcessBar() decides every |
 //| setup, fill, stop move and exit from closed bars only; the       |
@@ -104,21 +107,32 @@ cut('enum ENUM_VW_UNIT {', '                   VWU_PRICE = 1 };')
 cut('//--- v4.8 STRATEGY PRESETS', 'const bool   InpAddMine  = false;')
 
 SOB_INPUTS = r'''//--- STRONG ORDER BLOCK + FVG inputs: the same names, order and defaults as the TradingView strategy
-enum ENUM_ZONE_TF { ZTF_CHART = 4,  // Chart timeframe
-                    ZTF_M5    = 0,  // 5 minutes
-                    ZTF_M15   = 1,  // 15 minutes
-                    ZTF_H1    = 2,  // 1 hour
-                    ZTF_H4    = 3 };// 4 hours
+enum ENUM_SOB_MODE { SBM_ONE  = 0,  // Single timeframe (Zone timeframe below)
+                     SBM_OTA  = 1,  // Ticked timeframes: one trade at a time
+                     SBM_GRID = 2 };// Ticked timeframes: true grid (each its own trade)
+enum ENUM_ZONE_TF { ZTF_CHART = 8,  // Chart timeframe
+                    ZTF_M1    = 0,  // 1 minute
+                    ZTF_M3    = 1,  // 3 minutes
+                    ZTF_M5    = 2,  // 5 minutes
+                    ZTF_M15   = 3,  // 15 minutes
+                    ZTF_M30   = 4,  // 30 minutes
+                    ZTF_H1    = 5,  // 1 hour
+                    ZTF_H2    = 6,  // 2 hours
+                    ZTF_H4    = 7 };// 4 hours
 enum ENUM_SOB_FLT { SBF_RES = 0,    // Researched set per timeframe
                     SBF_CUS = 1,    // Custom (the switches below)
                     SBF_OFF = 2 };  // Off (every signal)
 input group "ORDER BLOCK TIMEFRAMES AND GRID"
-input ENUM_ZONE_TF InpZoneTf = ZTF_CHART; // Zone timeframe (grid off; not below the chart's: 1h zones on M5, 4h zones on M15 researched)
-input bool   InpGrid    = false;  // Grid: each ticked timeframe trades as its own leg (at most 3; hedging account)
-input bool   InpG5      = true;   //   Grid leg: 5m
-input bool   InpG15     = true;   //   Grid leg: 15m
-input bool   InpG60     = true;   //   Grid leg: 1h
-input bool   InpG240    = false;  //   Grid leg: 4h (a ticked timeframe below the chart's is not traded)
+input ENUM_SOB_MODE InpMode  = SBM_ONE;   // Mode (one trade at a time = the newest passing setup of the ticked timeframes; true grid = a leg each, at most 3, hedging account)
+input ENUM_ZONE_TF InpZoneTf = ZTF_CHART; // Zone timeframe (single timeframe mode; not below the chart's: 1h zones on M5, 4h zones on M15 researched)
+input bool   InpG1      = false;  //   Ticked: 1m
+input bool   InpG3      = false;  //   Ticked: 3m
+input bool   InpG5      = true;   //   Ticked: 5m
+input bool   InpG15     = true;   //   Ticked: 15m
+input bool   InpG30     = false;  //   Ticked: 30m
+input bool   InpG60     = true;   //   Ticked: 1h
+input bool   InpG120    = false;  //   Ticked: 2h
+input bool   InpG240    = false;  //   Ticked: 4h (a ticked timeframe below the chart's is not traded)
 input int    InpMaxLive = 10;     // Live zones kept per timeframe (1 - 50; the oldest is dropped)
 input int    InpMaxAge  = 120;    // Zone life until the first tap (its own candles, 1 - 1000)
 input bool   InpAllowLong    = true;  // Longs
@@ -200,6 +214,7 @@ rep('#define  MM_MAX 200\n', '''#define  MM_MAX 200
 //--- a strong order block zone of the leg's zone timeframe
 struct SSbZn
 {
+   int      k;        // the leg's zone timeframe (j) it belongs to
    int      dir;      // 1 bullish, -1 bearish
    double   top;      // candle 1 high
    double   bot;      // candle 1 low
@@ -237,26 +252,31 @@ for a in ['   // 6 stop beyond the VWAP, 7 VWAP touched recently, 8 entry too cl
     if s.count(a) == 1:
         s = s.replace(a, '   // ENGINE state (names as in the Pine engine)\n' if 'ENGINE' in a else '')
 rep('   bool trMkt;   // v6.1: the setup enters at market (a Sniper signal at its close)\n   int trSrc;   // v6.1: the setup\'s source: 1 VWAP retest, 2 Sniper, 3 SMC order block (v7.0)\n',
-    '   bool trMkt;   // the setup enters at market (never: the order block setups wait with a limit)\n   int trSrc;   // the setup\'s source: the zone timeframe index + 1 (1 = 5m ... 4 = 4h, 5 = the chart\'s)\n')
+    '   bool trMkt;   // the setup enters at market (never: the order block setups wait with a limit)\n   int trSrc;   // the setup\'s source: the zone timeframe index + 1 (1 = 1m ... 8 = 4h, 9 = the chart\'s)\n')
 rep('   int gLeg;   // 0 = the VWAP retest leg (or the only one), 1 = the Sniper leg, 2 = the SMC order block leg of the true grid\n',
     '''   int gLeg;   // the leg's slot (0 = the first or only leg)
-   int gZi;    // the leg's zone timeframe: 0 5m, 1 15m, 2 1h, 3 4h, 4 the chart's own
+   int gZi;    // the leg's zone timeframe: 0 1m, 1 3m, 2 5m, 3 15m, 4 30m, 5 1h, 6 2h, 7 4h, 8 the chart's own, 9 the ticked set (one at a time)
+   int gZm;    // the zone timeframes the leg trades (one bit per index)
    int gMagOff;   // magic number offset (grid: the zone timeframe index; else 0)
-   // STRONG ORDER BLOCK engine of this leg
-   ENUM_TIMEFRAMES sbTf;   // zone timeframe
-   int sbSec;   // its seconds
-   int sbWin;   // the window after the tap and the limit's life (chart bars)
-   bool sbFoe;
-   bool sbFst;
-   bool sbFen;
-   bool sbFc3;
-   double sbFdm;   // filters: zone slow EMA side, zone EMA stack, chart slow EMA side, candle 3 with the trade, max displacement (x ATR)
-   SSbZn sbZ[];   // live zones, oldest first
-   datetime sbC3T;   // open time of the last zone-timeframe candle 3 read
-   double sbE[4];
-   double sbES[4];
-   int sbEN;
-   datetime sbET;   // zone-timeframe EMAs (fast, 2, 3, slow), their SMA seed sums, candles folded, the last folded candle's open time
+   // STRONG ORDER BLOCK engine of this leg: per zone timeframe j < sbN
+   int sbN;    // zone timeframes of this leg
+   int sbZi[9];   // its index (0 1m ... 8 the chart's)
+   ENUM_TIMEFRAMES sbTf[9];   // zone timeframe
+   int sbSec[9];   // its seconds
+   int sbWin[9];   // the window after the tap and the limit's life (chart bars)
+   bool sbFoe[9];
+   bool sbFst[9];
+   bool sbFen[9];
+   bool sbFc3[9];
+   double sbFdm[9];   // filters: zone slow EMA side, zone EMA stack, chart slow EMA side, candle 3 with the trade, max displacement (x ATR)
+   SSbZn sbZ[];   // live zones of all its timeframes, oldest first
+   datetime sbC3T[9];   // open time of the last zone-timeframe candle 3 read
+   double sbE[36];
+   double sbES[36];
+   int sbEN[9];
+   datetime sbET[9];   // zone-timeframe EMAs (j * 4 + fast, 2, 3, slow), their SMA seed sums, candles folded, the last folded candle's open time
+   int sbK;    // the zone timeframe (j) of this bar's signal
+   int trWin;  // the armed setup's window (chart bars)
    double sbCE;
    double sbCES;
    int sbCEN;   // the chart's slow EMA, its seed sum, bars folded
@@ -277,10 +297,10 @@ for a in ['   double SnVol(ENUM_TIMEFRAMES tf, int s);\n', '   ENUM_TIMEFRAMES S
           '   string PresetName();\n', '   string FltTxt();\n']:
     rep(a, '')
 rep('   void ProcessBar(int s);\n', '''   void SbSetup();
-   void SbEmaTo(datetime c3t);
+   void SbEmaTo(int j, datetime c3t);
    void SbCEFold(double v);
-   int SbStack();
-   void SbNew(int d, double top, double bot, datetime t1c, datetime c3t, bool c3w, datetime tNow);
+   int SbStack(int j);
+   void SbNew(int j, int d, double top, double bot, datetime t1c, datetime c3t, bool c3w, datetime tNow);
    void SbEnd(int i, datetime tNow);
    void SobBar(int s, datetime t, double h, double l, double c, double atrP, bool haveAtrP);
    void ProcessBar(int s);
@@ -299,21 +319,20 @@ for ln in s[ki:ke].split('\n'):
     if m and m.group(1) in REMOVE:
         continue
     kb.append(ln)
-kb.append('''   gZi = 4;
+kb.append('''   gZi = 8;
+   gZm = 1 << 8;
    gMagOff = 0;
-   sbTf = PERIOD_CURRENT;
-   sbSec = 0;
-   sbWin = 1;
-   sbFoe = false;
-   sbFst = false;
-   sbFen = false;
-   sbFc3 = false;
-   sbFdm = 0;
-   sbC3T = 0;
+   sbN = 0;
+   for(int j = 0; j < 9; j++)
+   {
+      sbZi[j] = -1; sbTf[j] = PERIOD_CURRENT; sbSec[j] = 0; sbWin[j] = 1;
+      sbFoe[j] = false; sbFst[j] = false; sbFen[j] = false; sbFc3[j] = false; sbFdm[j] = 0;
+      sbC3T[j] = 0; sbEN[j] = 0; sbET[j] = 0;
+   }
    ArrayInitialize(sbE, 0.0);
    ArrayInitialize(sbES, 0.0);
-   sbEN = 0;
-   sbET = 0;
+   sbK = -1;
+   trWin = 1;
    sbCE = 0;
    sbCES = 0;
    sbCEN = 0;

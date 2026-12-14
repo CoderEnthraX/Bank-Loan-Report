@@ -24,9 +24,9 @@ def block(a, b):          # lines a .. b-1
 
 
 HEADER = r'''// ═══════════════════════════════════════════════════════════════════════════════════════
-//  STRONG ORDER BLOCK + FVG STRATEGY [GRID] — v1.0
+//  STRONG ORDER BLOCK + FVG STRATEGY [GRID] — v1.1
 //
-//  SIGNAL. STRONG ORDER BLOCK on 5m / 15m / 1h / 4h or the chart's own timeframe (bullish; bearish mirrored): candle 1 red = the zone
+//  SIGNAL. STRONG ORDER BLOCK on 1m / 3m / 5m / 15m / 30m / 1h / 2h / 4h or the chart's own timeframe (bullish; bearish mirrored): candle 1 red = the zone
 //  (its high - low), candle 2 does NOT sweep candle 1 (low 2 >= low 1), candle 3's high above candle 2's high (candle 3 may close inside
 //  candle 2). The zone is live from the close of candle 3 (each timeframe is read one closed candle back: no repainting). On the chart
 //  timeframe price taps the zone, then within the window (2 zone candles) a displacement FVG leaves it: c1 c2 c3 with low 3 > high 1,
@@ -34,11 +34,13 @@ HEADER = r'''// ═════════════════════�
 //  edge), stop at the zone's low; the limit lives for the same window. A chart close below the zone's low first, or no FVG in the window,
 //  ends the zone. EMA filters: the researched set per timeframe (see EMA FILTERS), custom switches or off.
 //
-//  ZONE TIMEFRAME AND GRID. Grid off (default): one leg, the zones of "Zone Timeframe" (default: the chart's own timeframe; a higher one
-//  gives entries on the chart below it, e.g. 1h zones on a 5m chart = the researched model). Grid on: every ticked timeframe at or above
-//  the chart's trades as its own leg, with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first; on a 5m
-//  chart 5m + 15m + 1h, on a 15m chart 15m + 1h). TradingView holds one net position, so the legs trade in the same direction at one time
-//  (a leg's signal against another leg's open trade or working order is skipped); the EA trades both directions on a hedging account.
+//  MODE. Single timeframe (default): one leg, the zones of "Zone Timeframe" (default: the chart's own timeframe; a higher one gives
+//  entries on the chart below it, e.g. 1h zones on a 5m chart = the researched model). One trade at a time: one leg trading the zones of
+//  every ticked timeframe (1m 3m 5m 15m 30m 1h 2h 4h) at or above the chart's; the newest zone's passing setup is the signal (the old
+//  Strong_OB_FVG_Strategy = a 15m chart with 1h + 4h ticked). True grid: every ticked timeframe at or above the chart's trades as its own
+//  leg, with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first). TradingView holds one net position, so
+//  the legs trade in the same direction at one time (a leg's signal against another leg's open trade or working order is skipped); the EA
+//  trades both directions on a hedging account.
 //
 //  EVERYTHING ELSE is the execution of Auction_Retest_Sniper_SMC_Strategy (v7.0.1), unchanged: targets TP1 - TP4 and the final exit,
 //  stop moves, BE / salvage triggers, partial profits, position size (fixed $, lots, % of equity; risk or profit), hard cap, leverage and
@@ -61,16 +63,27 @@ HEADER = r'''// ═════════════════════�
 INPUTS = r'''// ── ORDER BLOCK TIMEFRAMES AND GRID ──
 GRP_Z  = "ORDER BLOCK TIMEFRAMES AND GRID"
 Z_CH   = "Chart timeframe"
+Z_1    = "1m"
+Z_3    = "3m"
 Z_5    = "5m"
 Z_15   = "15m"
+Z_30   = "30m"
 Z_60   = "1h"
+Z_120  = "2h"
 Z_240  = "4h"
-zoneTfIn  = input.string(Z_CH, "Zone Timeframe (grid off)", options = [Z_CH, Z_5, Z_15, Z_60, Z_240], group = GRP_Z, tooltip = "Grid off: the one timeframe whose strong order blocks are traded. Chart timeframe (default) = the chart's own candles. A higher timeframe gives entries on the chart below it (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). It cannot be lower than the chart's.")
-gridIn    = input.bool(false, "Grid: Each Ticked Timeframe Trades As Its Own Leg", group = GRP_Z, tooltip = "Off (default): one leg, the Zone Timeframe above. On: every ticked timeframe below at or above the chart's is its own leg with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first). On a 5m chart 5m + 15m + 1h; on a 15m chart 15m + 1h (+ 4h if ticked). TradingView: the legs trade in the same direction at one time.")
-g5        = input.bool(true, "Grid Leg: 5m", group = GRP_Z)
-g15       = input.bool(true, "Grid Leg: 15m", group = GRP_Z)
-g60       = input.bool(true, "Grid Leg: 1h", group = GRP_Z)
-g240      = input.bool(false, "Grid Leg: 4h", group = GRP_Z, tooltip = "The grid's legs: a ticked timeframe is traded when the grid is on and it is at or above the chart's timeframe.")
+M_ONE  = "Single timeframe (Zone Timeframe below)"
+M_OTA  = "Ticked timeframes: one trade at a time"
+M_GRID = "Ticked timeframes: true grid (each its own trade)"
+modeIn    = input.string(M_ONE, "Mode", options = [M_ONE, M_OTA, M_GRID], group = GRP_Z, tooltip = "Single timeframe (default): one leg, the zones of 'Zone Timeframe'. One trade at a time: one leg that trades the zones of every ticked timeframe at or above the chart's; on each bar the newest zone's setup that passed the filters is the signal, a newer signal replaces a waiting limit, and nothing new is armed while a trade is open (the old Strong_OB_FVG_Strategy: on a 15m chart tick 1h + 4h). True grid: every ticked timeframe at or above the chart's is its own leg with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first; TradingView: the legs trade in the same direction at one time).")
+zoneTfIn  = input.string(Z_CH, "Zone Timeframe (single timeframe mode)", options = [Z_CH, Z_1, Z_3, Z_5, Z_15, Z_30, Z_60, Z_120, Z_240], group = GRP_Z, tooltip = "Single timeframe mode: the one timeframe whose strong order blocks are traded. Chart timeframe (default) = the chart's own candles. A higher timeframe gives entries on the chart below it (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). It cannot be lower than the chart's.")
+g1        = input.bool(false, "Ticked: 1m", group = GRP_Z)
+g3        = input.bool(false, "Ticked: 3m", group = GRP_Z)
+g5        = input.bool(true, "Ticked: 5m", group = GRP_Z)
+g15       = input.bool(true, "Ticked: 15m", group = GRP_Z, tooltip = "The ticked timeframes (one trade at a time and true grid modes). A ticked timeframe is traded when it is at or above the chart's timeframe.")
+g30       = input.bool(false, "Ticked: 30m", group = GRP_Z)
+g60       = input.bool(true, "Ticked: 1h", group = GRP_Z)
+g120      = input.bool(false, "Ticked: 2h", group = GRP_Z)
+g240      = input.bool(false, "Ticked: 4h", group = GRP_Z, tooltip = "1m, 3m, 30m and 2h zones were not researched; they use the 5m / 15m filter set.")
 maxLive   = input.int(10, "Live Zones Kept Per Timeframe", minval = 1, maxval = 50, group = GRP_Z, tooltip = "The oldest live zone of a timeframe is dropped when a new one would exceed this.")
 maxAge    = input.int(120, "Zone Life Until The First Tap (its own candles)", minval = 1, maxval = 1000, group = GRP_Z)
 allowLong  = input.bool(true, "Longs", group = GRP_Z)
@@ -139,14 +152,18 @@ if newDay
 
 @@STATE@@
 @@SLOTVARS@@
-bool  gridOn  = gridIn
+bool  gridOn  = modeIn == M_GRID     // true grid: up to 3 legs (slots)
+bool  otaOn   = modeIn == M_OTA      // one trade at a time across the ticked timeframes
 
-// ══ STRONG ORDER BLOCK ENGINE: zones (0 = 5m, 1 = 15m, 2 = 1h, 3 = 4h, 4 = the chart's own timeframe), tap, displacement FVG, EMA filters ══
+// ══ STRONG ORDER BLOCK ENGINE: zones (0 = 1m, 1 = 3m, 2 = 5m, 3 = 15m, 4 = 30m, 5 = 1h, 6 = 2h, 7 = 4h, 8 = the chart's own timeframe), tap, displacement FVG, EMA filters ══
 int chartSec = timeframe.in_seconds(timeframe.period)
 f_zWin(int s) =>
     math.max(1, int(math.round(winOb * s / chartSec)))
 f_zIdx(string s) =>
-    s == Z_5 ? 0 : s == Z_15 ? 1 : s == Z_60 ? 2 : s == Z_240 ? 3 : 4
+    s == Z_1 ? 0 : s == Z_3 ? 1 : s == Z_5 ? 2 : s == Z_15 ? 3 : s == Z_30 ? 4 : s == Z_60 ? 5 : s == Z_120 ? 6 : s == Z_240 ? 7 : 8
+// a zone timeframe's request: its own timeframe at or above the chart's, else the chart's (a lower timeframe is never traded)
+f_tfReq(string tf, int s) =>
+    s >= chartSec ? tf : timeframe.period
 
 type Zn
     int   dir
@@ -159,48 +176,58 @@ type Zn
     bool  c3w
     box   bx
 
-var array<string> TFN  = array.from("5m", "15m", "1h", "4h", "chart")
-var array<int>    TSEC = array.from(300, 900, 3600, 14400, chartSec)
-var array<int>    WIN  = array.from(f_zWin(300), f_zWin(900), f_zWin(3600), f_zWin(14400), f_zWin(chartSec))
-var array<int>    LEG  = array.from(-1, -1, -1)            // the zone timeframe of each leg (slot), -1 = none
-var array<bool>   USE  = array.new<bool>(5, false)
-var array<bool>   FOE  = array.new<bool>(5, false)        // filters per zone timeframe: its slow EMA side · its EMA stack · chart slow EMA side
-var array<bool>   FST  = array.new<bool>(5, false)        // · candle 3 with the trade · max displacement (x ATR, 0 = off)
-var array<bool>   FEN  = array.new<bool>(5, false)
-var array<bool>   FC3  = array.new<bool>(5, false)
-var array<float>  FDM  = array.new<float>(5, 0.0)
+var array<string> TFN  = array.from("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "chart")
+var array<int>    TSEC = array.from(60, 180, 300, 900, 1800, 3600, 7200, 14400, chartSec)
+var array<int>    WIN  = array.from(f_zWin(60), f_zWin(180), f_zWin(300), f_zWin(900), f_zWin(1800), f_zWin(3600), f_zWin(7200), f_zWin(14400), f_zWin(chartSec))
+var array<int>    LEG  = array.from(-1, -1, -1)            // the zone timeframe of each leg (slot), -1 = none; 9 = the ticked set (one trade at a time)
+var array<int>    SWIN = array.from(1, 1, 1)               // each leg's armed signal window (chart bars)
+var array<bool>   USE  = array.new<bool>(9, false)
+var array<bool>   FOE  = array.new<bool>(9, false)        // filters per zone timeframe: its slow EMA side · its EMA stack · chart slow EMA side
+var array<bool>   FST  = array.new<bool>(9, false)        // · candle 3 with the trade · max displacement (x ATR, 0 = off)
+var array<bool>   FEN  = array.new<bool>(9, false)
+var array<bool>   FC3  = array.new<bool>(9, false)
+var array<float>  FDM  = array.new<float>(9, 0.0)
 var string        legNote = ""
+var string        otaNames = ""
 if barstate.isfirst
-    if gridOn
-        array<bool> tick = array.from(g5, g15, g60, g240)
+    if gridOn or otaOn
+        array<bool> tick = array.from(g1, g3, g5, g15, g30, g60, g120, g240)
         int n = 0
-        for k = 0 to 3
+        for k = 0 to 7
             if tick.get(k) and TSEC.get(k) >= chartSec
-                if n < 3
+                if otaOn
+                    USE.set(k, true)
+                    otaNames := otaNames + (n > 0 ? " + " : "") + TFN.get(k)
+                    n += 1
+                else if n < 3
                     LEG.set(n, k)
                     n += 1
                 else
                     legNote := "at most 3 legs: " + TFN.get(k) + " is not traded"
         if n == 0
             legNote := "no ticked timeframe at or above the chart's"
+        else if otaOn
+            LEG.set(0, 9)
     else
         int zi = f_zIdx(zoneTfIn)
-        if zi == 4 or TSEC.get(zi) >= chartSec
+        if zi == 8 or TSEC.get(zi) >= chartSec
             LEG.set(0, zi)
         else
             legNote := zoneTfIn + " zones need a chart of " + zoneTfIn + " or lower"
     bool fRes = fltMode == F_RES
     bool fCus = fltMode == F_CUS
-    for k = 0 to 4
-        int rk = k < 4 ? k : chartSec == 900 ? 1 : chartSec == 3600 ? 2 : chartSec == 14400 ? 3 : 0
+    for k = 0 to 8
+        int ks = TSEC.get(k)
+        int rk = ks == 3600 ? 2 : ks == 14400 ? 3 : 0
         FOE.set(k, fRes ? rk == 2 : fCus and cObE)
         FST.set(k, fRes ? rk != 2 : fCus and cObStk)
         FEN.set(k, fRes ? rk != 2 : fCus and cEnE)
         FC3.set(k, fRes ? rk == 2 : fCus and cC3)
         FDM.set(k, fRes ? (rk == 3 ? 0.0 : 1.6) : fCus ? cDispMx : 0.0)
     for s = 0 to 2
-        if LEG.get(s) >= 0
-            USE.set(LEG.get(s), true)
+        int lk = LEG.get(s)
+        if lk >= 0 and lk <= 8
+            USE.set(lk, true)
 
 // the zone timeframes' candles, one CLOSED candle back: pattern (bull / bear), zone high / low / candle 1 time, candle 3 with the trade,
 // slow EMA, EMA stack, candle 3 open time (changes when a new candle of that timeframe starts)
@@ -214,11 +241,15 @@ f_ob(int n1, int n2, int n3, int n4) =>
     int   sk = ea > eb and eb > ec and ec > ed ? 1 : ea < eb and eb < ec and ec < ed ? -1 : 0
     [bu[1], be[1], high[3], low[3], time[3], close[1] > open[1], close[1] < open[1], ed[1], sk[1], time[1]]
 
-[bu0, be0, hi0, lo0, tc0, cu0, cd0, es0, sk0, tb0] = request.security(syminfo.tickerid, "5", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
-[bu1, be1, hi1, lo1, tc1, cu1, cd1, es1, sk1, tb1] = request.security(syminfo.tickerid, "15", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
-[bu2, be2, hi2, lo2, tc2, cu2, cd2, es2, sk2, tb2] = request.security(syminfo.tickerid, "60", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
-[bu3, be3, hi3, lo3, tc3, cu3, cd3, es3, sk3, tb3] = request.security(syminfo.tickerid, "240", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
-[bu4, be4, hi4, lo4, tc4, cu4, cd4, es4, sk4, tb4] = f_ob(eLen1, eLen2, eLen3, eLen4)
+[bu0, be0, hi0, lo0, tc0, cu0, cd0, es0, sk0, tb0] = request.security(syminfo.tickerid, f_tfReq("1", 60), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu1, be1, hi1, lo1, tc1, cu1, cd1, es1, sk1, tb1] = request.security(syminfo.tickerid, f_tfReq("3", 180), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu2, be2, hi2, lo2, tc2, cu2, cd2, es2, sk2, tb2] = request.security(syminfo.tickerid, f_tfReq("5", 300), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu3, be3, hi3, lo3, tc3, cu3, cd3, es3, sk3, tb3] = request.security(syminfo.tickerid, f_tfReq("15", 900), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu4, be4, hi4, lo4, tc4, cu4, cd4, es4, sk4, tb4] = request.security(syminfo.tickerid, f_tfReq("30", 1800), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu5, be5, hi5, lo5, tc5, cu5, cd5, es5, sk5, tb5] = request.security(syminfo.tickerid, f_tfReq("60", 3600), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu6, be6, hi6, lo6, tc6, cu6, cd6, es6, sk6, tb6] = request.security(syminfo.tickerid, f_tfReq("120", 7200), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu7, be7, hi7, lo7, tc7, cu7, cd7, es7, sk7, tb7] = request.security(syminfo.tickerid, f_tfReq("240", 14400), f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu8, be8, hi8, lo8, tc8, cu8, cd8, es8, sk8, tb8] = f_ob(eLen1, eLen2, eLen3, eLen4)
 
 f_isNew(int tb) =>
     not na(tb) and (na(tb[1]) or tb != tb[1])
@@ -227,6 +258,10 @@ bool nw1 = f_isNew(tb1)
 bool nw2 = f_isNew(tb2)
 bool nw3 = f_isNew(tb3)
 bool nw4 = f_isNew(tb4)
+bool nw5 = f_isNew(tb5)
+bool nw6 = f_isNew(tb6)
+bool nw7 = f_isNew(tb7)
+bool nw8 = f_isNew(tb8)
 
 // the chart's displacement FVG on this bar (c1 = 2 bars back, c2 = 1 bar back, c3 = this bar)
 float enSlow = ta.ema(close, eLen4)
@@ -263,9 +298,10 @@ f_zNew(int tfi, bool bu, bool be, float zh, float zl, int t1c, int tb, bool cu, 
             zns.remove(first)
 
 // this bar's signal per zone timeframe (the newest zone's setup that passed the filters): direction, entry (FVG edge), stop (zone edge)
-array<int>   sgD = array.new<int>(5, 0)
-array<float> sgE = array.new<float>(5, na)
-array<float> sgS = array.new<float>(5, na)
+array<int>   sgD = array.new<int>(9, 0)
+array<float> sgE = array.new<float>(9, na)
+array<float> sgS = array.new<float>(9, na)
+int          sgK = -1      // the zone timeframe of this bar's newest passing setup (one trade at a time)
 var int sobSig = 0         // setups found / passed the filters (all legs)
 var int sobPass = 0
 if barstate.isconfirmed
@@ -279,9 +315,17 @@ if barstate.isconfirmed
         f_zNew(3, bu3, be3, hi3, lo3, tc3, tb3, cu3, cd3)
     if nw4
         f_zNew(4, bu4, be4, hi4, lo4, tc4, tb4, cu4, cd4)
+    if nw5
+        f_zNew(5, bu5, be5, hi5, lo5, tc5, tb5, cu5, cd5)
+    if nw6
+        f_zNew(6, bu6, be6, hi6, lo6, tc6, tb6, cu6, cd6)
+    if nw7
+        f_zNew(7, bu7, be7, hi7, lo7, tc7, tb7, cu7, cd7)
+    if nw8
+        f_zNew(8, bu8, be8, hi8, lo8, tc8, tb8, cu8, cd8)
     if zns.size() > 0
-        array<float> eS = array.from(es0, es1, es2, es3, es4)
-        array<int>   eK = array.from(sk0, sk1, sk2, sk3, sk4)
+        array<float> eS = array.from(es0, es1, es2, es3, es4, es5, es6, es7, es8)
+        array<int>   eK = array.from(sk0, sk1, sk2, sk3, sk4, sk5, sk6, sk7, sk8)
         for i = zns.size() - 1 to 0
             Zn   z  = zns.get(i)
             bool rm = false
@@ -303,6 +347,8 @@ if barstate.isconfirmed
                         sobSig += 1
                         if pass
                             sobPass += 1
+                            if sgK < 0
+                                sgK := k
                             if sgD.get(k) == 0
                                 sgD.set(k, z.dir)
                                 sgE.set(k, z.dir == 1 ? low : high)
@@ -315,15 +361,14 @@ if barstate.isconfirmed
                 zns.remove(i)
 // the leg's (slot's) window in chart bars: how long the limit stays armed
 f_slotWin() =>
-    int zk = LEG.get(curSlot)
-    zk >= 0 ? WIN.get(zk) : 1
+    SWIN.get(curSlot)
 
 '''
 
 ARM = r'''            // strong order block setup of this leg's zone timeframe (this bar's newest signal that passed the filters): a limit at the FVG edge,
             // the stop at the zone's far edge; a newer signal replaces a waiting limit; never while the leg's trade is live
             bool canArm = barstate.isconfirmed and warm and dayOk and hourOk and kzOk and math.abs(st) != 2 and cooled and dayFills < maxFills and dayOpen and atr > 0
-            int  zk     = LEG.get(curSlot)
+            int  zk     = otaOn ? (LEG.get(curSlot) == 9 ? sgK : -1) : LEG.get(curSlot)
             int  zSig   = zk >= 0 ? sgD.get(zk) : 0
             if canArm and zSig != 0
                 bool  zIsL  = zSig == 1
@@ -345,6 +390,7 @@ ARM = r'''            // strong order block setup of this leg's zone timeframe (
                     trSkip  := ""
                     trMkt   := false
                     trSrc   := zk + 1
+                    SWIN.set(curSlot, WIN.get(zk))
                     t1      := lim + zD * tp1R * zRisk
                     t2      := lim + zD * tp2R * zRisk
                     t3      := lim + zD * tp3R * zRisk
@@ -375,7 +421,7 @@ assert 'SOB-GRID' in strat and 'commission_value = 0,' in strat
 out = ['//@version=6'] + HEADER.split('\n') + [strat] + L[i_strat + 1:i_inp + 1] + INPUTS.split('\n')
 out += L[i_grpT:i_grpF] + LIMITS.split('\n') + L[i_grpW:i_eng + 1]
 state = '\n'.join(L[i_state:i_evc + 1])
-slotv = '\n'.join(L[i_trmkt:i_cur + 1]).replace('1 VWAP retest, 2 Sniper, 3 SMC order block (v7.0)', 'the zone timeframe index + 1 (1 = 5m ... 5 = chart)').replace('(true grid: 0 VWAP retest, 1 Sniper, 2 SMC order block)', '(the grid leg)')
+slotv = '\n'.join(L[i_trmkt:i_cur + 1]).replace('1 VWAP retest, 2 Sniper, 3 SMC order block (v7.0)', 'the zone timeframe index + 1 (1 = 1m ... 8 = 4h, 9 = chart)').replace('(true grid: 0 VWAP retest, 1 Sniper, 2 SMC order block)', '(the grid leg)')
 eng_comment = L[i_eng + 1:i_vw]
 out += eng_comment + ENGINE.replace('@@STATE@@', state).replace('@@SLOTVARS@@', slotv).split('\n') + L[i_dow:]
 src = '\n'.join(out)
@@ -424,7 +470,7 @@ sub('plot(showVwap ? vwap : na, "VWAP", color = vwapCol, linewidth = 2)\n', '')
 # table
 sub('13 + (gridOn ? 2 : 0) + (mvAny ? 1 : 0) + (fltAny ? 1 : 0) + (ladMode != LAD_OFF ? 1 : 0)', '14 + (gridOn ? 2 : 0) + (mvAny ? 1 : 0) + (ladMode != LAD_OFF ? 1 : 0)')
 src = re.sub(r'table\.cell\(mon, 0, 0, setupMode == S_VWAP \? [^\n]*?, text_color = white',
-             'table.cell(mon, 0, 0, gridOn ? "STRONG OB + FVG GRID" : "STRONG ORDER BLOCK + FVG", text_color = white', src, count=1)
+             'table.cell(mon, 0, 0, gridOn ? "STRONG OB + FVG GRID" : otaOn ? "STRONG OB + FVG · ONE AT A TIME" : "STRONG ORDER BLOCK + FVG", text_color = white', src, count=1)
 sub('''+ (st != 0 and not trGhost and setupMode == S_ONE ? (trSrc == 2 ? " (Sniper)" : trSrc == 3 ? " (SMC order block)" : " (VWAP retest)") : "")''', '')
 sub('''    if fltAny
         f_row(mon, r, "SKIPPED BY FILTERS", f_fltTxt(), ghR <= 0 ? posC : negC)
@@ -438,14 +484,14 @@ sub('''    if gridOn
         f_row(mon, r, "LEG 2 · " + f_legName(1), LEG.get(1) >= 0 ? f_slotTxt(sb) : "none", white)
         f_row(mon, r + 1, "LEG 3 · " + f_legName(2), LEG.get(2) >= 0 ? f_slotTxt(sc) : "none", white)
         r += 2
-    f_row(mon, r, "ZONES · SETUPS · PASSED FILTERS", (gridOn ? "legs " + f_legName(0) + (LEG.get(1) >= 0 ? " + " + f_legName(1) : "") + (LEG.get(2) >= 0 ? " + " + f_legName(2) : "") : "zones " + f_legName(0)) + " · " + str.tostring(sobSig) + " · " + str.tostring(sobPass) + " (" + fltMode + ")" + (legNote != "" ? " · " + legNote : ""), legNote != "" ? negC : white)
+    f_row(mon, r, "ZONES · SETUPS · PASSED FILTERS", (gridOn ? "legs " + f_legName(0) + (LEG.get(1) >= 0 ? " + " + f_legName(1) : "") + (LEG.get(2) >= 0 ? " + " + f_legName(2) : "") : (otaOn ? "one at a time " : "zones ") + f_legName(0)) + " · " + str.tostring(sobSig) + " · " + str.tostring(sobPass) + " (" + fltMode + ")" + (legNote != "" ? " · " + legNote : ""), legNote != "" ? negC : white)
     r += 1
 ''')
 sub('f_row(mon, 1, "STATE", ', 'f_row(mon, 1, gridOn ? "LEG 1 · " + f_legName(0) : "STATE", ')
 sub('''f_row(tb as_placeholder''' if False else '// v7.0 one grid slot\'s line in the table', '''// a leg's zone timeframe name
 f_legName(int s) =>
     int zk = LEG.get(s)
-    zk < 0 ? "-" : zk == 4 ? timeframe.period + " (chart)" : TFN.get(zk)
+    zk < 0 ? "-" : zk == 9 ? otaNames : zk == 8 ? timeframe.period + " (chart)" : TFN.get(zk)
 // v7.0 one grid slot's line in the table''')
 
 

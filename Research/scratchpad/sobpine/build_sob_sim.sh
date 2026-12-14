@@ -10,7 +10,10 @@ import sys
 p = sys.argv[1]; s = open(p, encoding='utf8').read()
 a = '               sbSigN++;\n'
 assert s.count(a) == 1
-s = s.replace(a, a + '               Print("SIMSETUP ", (long)t, " ", gZi, " ", d, " ", DoubleToString(sbZ[i].top, 2), " ", DoubleToString(d == 1 ? l : h, 2), " ", pass ? 1 : 0, " ", DoubleToString(sbE[3], 4), " ", DoubleToString(sbCE, 4));\n')
+s = s.replace(a, a + '               Print("SIMSETUP ", (long)t, " ", sbZi[k], " ", d, " ", DoubleToString(sbZ[i].top, 2), " ", DoubleToString(d == 1 ? l : h, 2), " ", pass ? 1 : 0, " ", DoubleToString(sbE[k * 4 + 3], 4), " ", DoubleToString(sbCE, 4));\n')
+a = '         evArm = true; evArmL = zIsL;\n'
+assert s.count(a) == 1
+s = s.replace(a, a + '         Print("SIMARM ", (long)t, " ", gMagOff, " ", trSrc - 1, " ", st, " ", DoubleToString(lim, 2), " ", trWin);\n')
 open(p, 'w', encoding='utf8').write(s)
 EOP
 if [ "$MODE" = v43 ]; then python3 -I - "$HERE/EA_$NAME.mq5" <<'EOP'
@@ -65,14 +68,14 @@ SER2 = h.index('\n}\n', SER1) + 3
 NEW = DECL + r"""
 // ---- series: PERIOD_M1 on the M5 chart reads the simulator's M1 bars (the Sniper's intrabars); volumes from OBVOL (M5) / OBVOL1 (M1) ----
 extern "C" void* fopen(const char*, const char*); extern "C" int fscanf(void*, const char*, ...); extern "C" int fclose(void*); extern "C" char* getenv(const char*);
-static long long sim_tfsec(ENUM_TIMEFRAMES tf) { return tf == PERIOD_M1 ? 60 : tf == PERIOD_M5 ? 300 : tf == PERIOD_M15 ? 900 : tf == PERIOD_H1 ? 3600 : tf == PERIOD_H4 ? 14400 : tf == PERIOD_D1 ? 86400 : 0; }
+static long long sim_tfsec(ENUM_TIMEFRAMES tf) { return tf == PERIOD_M1 ? 60 : tf == PERIOD_M3 ? 180 : tf == PERIOD_M5 ? 300 : tf == PERIOD_M15 ? 900 : tf == PERIOD_M30 ? 1800 : tf == PERIOD_H1 ? 3600 : tf == PERIOD_H2 ? 7200 : tf == PERIOD_H4 ? 14400 : tf == PERIOD_D1 ? 86400 : 0; }
 static RtBar* sim_ag[8]; static int sim_agN[8], sim_agDone[8], sim_agSaved[8]; static RtBar sim_agSave[8];
 static void rt_sel(ENUM_TIMEFRAMES tf, RtBar*& b, int& n)
 {
    long long sec = sim_tfsec(tf), cs = sim_tf * 60;
    if(tf == PERIOD_CURRENT || sec == cs || sec == 0) { b = rt_bars; n = rt_n; return; }
    if(tf == PERIOD_M1) { b = sim_b1; n = sim_n1; return; }
-   int k = tf == PERIOD_M5 ? 0 : tf == PERIOD_M15 ? 1 : tf == PERIOD_H1 ? 2 : tf == PERIOD_H4 ? 3 : 4;
+   int k = tf == PERIOD_M5 ? 0 : tf == PERIOD_M15 ? 1 : tf == PERIOD_H1 ? 2 : tf == PERIOD_H4 ? 3 : tf == PERIOD_M3 ? 4 : tf == PERIOD_M30 ? 5 : tf == PERIOD_H2 ? 6 : 7;
    if(!sim_ag[k]) { sim_ag[k] = new RtBar[400000]; sim_agN[k] = 0; sim_agDone[k] = 0; sim_agSaved[k] = 0; }
    RtBar* a = sim_ag[k]; int& an = sim_agN[k]; int& dn = sim_agDone[k];
    static RtBar* base[8]; if(base[k] != rt_bars) { base[k] = rt_bars; an = 0; dn = 0; sim_agSaved[k] = 0; }   // the chart switched timeframe: aggregate again

@@ -11,7 +11,7 @@ assert st2.count(a) == 1
 st2 = st2.replace(a, '      bool touched = trMkt ? true : (isL ? l <= lim + mt * 0.001 : h >= lim - mt * 0.001);')
 a = '      else if(bi - armBar >= gpRetestBars)'
 assert st2.count(a) == 1
-st2 = st2.replace(a, '      else if(bi - armBar >= sbWin)                    // the leg\'s window: the zone timeframe\'s candles in chart bars')
+st2 = st2.replace(a, '      else if(bi - armBar >= trWin)                    // the setup\'s window: its zone timeframe\'s candles in chart bars')
 st2 = st2.replace('   // 2. armed setup: fill (limit touch, or the next bar for market entries) or expiry', '   // 2. armed setup: fill (limit touch) or expiry')
 stats = old[old.index('   // accuracy of the shown trades (shared Pine STATS block)'):]
 assert stats.endswith('}\n')
@@ -71,7 +71,7 @@ void CLeg::ProcessBar(int s)
       if(zRisk >= TickSize() && RoundTick(sbStp) != RoundTick(sbEnt))
       {
          if(MathAbs(st) == 1 && !trGhost) evCancel = 2;
-         st = zIsL ? 1 : -1; armBar = bi; lim = sbEnt; stp = sbStp; stp0 = sbStp; trRisk = zRisk; trHalf = false; trGhost = false; trMkt = false; trSrc = gZi + 1;
+         st = zIsL ? 1 : -1; armBar = bi; lim = sbEnt; stp = sbStp; stp0 = sbStp; trRisk = zRisk; trHalf = false; trGhost = false; trMkt = false; trSrc = sbZi[sbK] + 1; trWin = sbWin[sbK];
          t1 = lim + zD * gpTp1R * zRisk; t2 = lim + zD * gpTp2R * zRisk; t3 = lim + zD * gpTp3R * zRisk; t4 = lim + zD * gpTp4R * zRisk;
          tF = gpExitAt == EXIT_TP1 ? t1 : gpExitAt == EXIT_TP2 ? t2 : gpExitAt == EXIT_TP3 ? t3 : t4;
          evArm = true; evArmL = zIsL;
@@ -81,32 +81,51 @@ void CLeg::ProcessBar(int s)
 ''' + stats
 
 SOB = r'''//=== STRONG ORDER BLOCK + FVG engine (same as the TradingView file) ==================================================
-//--- the leg's zone timeframe, window and filters (from its zone timeframe; chart-timeframe zones use the set of that timeframe)
+//--- a zone timeframe index: 0 1m, 1 3m, 2 5m, 3 15m, 4 30m, 5 1h, 6 2h, 7 4h, 8 the chart's own
+ENUM_TIMEFRAMES ZoneTf(int zi)
+{
+   return zi == 0 ? PERIOD_M1 : zi == 1 ? PERIOD_M3 : zi == 2 ? PERIOD_M5 : zi == 3 ? PERIOD_M15 : zi == 4 ? PERIOD_M30 :
+          zi == 5 ? PERIOD_H1 : zi == 6 ? PERIOD_H2 : zi == 7 ? PERIOD_H4 : (ENUM_TIMEFRAMES)_Period;
+}
+string ZoneName(int zi)
+{
+   return zi == 0 ? "1m" : zi == 1 ? "3m" : zi == 2 ? "5m" : zi == 3 ? "15m" : zi == 4 ? "30m" : zi == 5 ? "1h" : zi == 6 ? "2h" : zi == 7 ? "4h" : "chart";
+}
+//--- the leg's zone timeframes (gZm), their windows and filters (from the timeframe's seconds: 1h and 4h have their own researched set,
+//--- every other timeframe the 5m / 15m set; chart-timeframe zones use the set of the chart's timeframe)
 void CLeg::SbSetup()
 {
-   sbTf = gZi == 0 ? PERIOD_M5 : gZi == 1 ? PERIOD_M15 : gZi == 2 ? PERIOD_H1 : gZi == 3 ? PERIOD_H4 : (ENUM_TIMEFRAMES)_Period;
-   sbSec = PeriodSeconds(sbTf);
-   sbWin = (int)MathMax(1, MathRound(InpWinOb * sbSec / PeriodSeconds(_Period)));
-   int cs = PeriodSeconds(_Period);
-   int rk = gZi < 4 ? gZi : (cs == 900 ? 1 : cs == 3600 ? 2 : cs == 14400 ? 3 : 0);
+   sbN = 0;
    bool fRes = InpFltMode == SBF_RES, fCus = InpFltMode == SBF_CUS;
-   sbFoe = fRes ? rk == 2 : fCus && InpCObE;
-   sbFst = fRes ? rk != 2 : fCus && InpCObStk;
-   sbFen = fRes ? rk != 2 : fCus && InpCEnE;
-   sbFc3 = fRes ? rk == 2 : fCus && InpCC3;
-   sbFdm = fRes ? (rk == 3 ? 0.0 : 1.6) : fCus ? InpCDispMx : 0.0;
+   for(int zi = 0; zi < 9; zi++)
+   {
+      if(((gZm >> zi) & 1) == 0) continue;
+      int j = sbN;
+      sbZi[j] = zi;
+      sbTf[j] = ZoneTf(zi);
+      sbSec[j] = PeriodSeconds(sbTf[j]);
+      sbWin[j] = (int)MathMax(1, MathRound(InpWinOb * sbSec[j] / PeriodSeconds(_Period)));
+      int rk = sbSec[j] == 3600 ? 2 : sbSec[j] == 14400 ? 3 : 0;
+      sbFoe[j] = fRes ? rk == 2 : fCus && InpCObE;
+      sbFst[j] = fRes ? rk != 2 : fCus && InpCObStk;
+      sbFen[j] = fRes ? rk != 2 : fCus && InpCEnE;
+      sbFc3[j] = fRes ? rk == 2 : fCus && InpCC3;
+      sbFdm[j] = fRes ? (rk == 3 ? 0.0 : 1.6) : fCus ? InpCDispMx : 0.0;
+      sbN++;
+   }
 }
-//--- the zone timeframe's EMAs up to the candle opening at c3t (closed); the first call starts 1,500 candles before it (like a long
+//--- zone timeframe j's EMAs up to the candle opening at c3t (closed); the first call starts 1,500 candles before it (like a long
 //--- TradingView history); each EMA starts from the average of its first N closes (ta.ema)
-void CLeg::SbEmaTo(datetime c3t)
+void CLeg::SbEmaTo(int j, datetime c3t)
 {
-   int sh = iBarShift(_Symbol, sbTf, c3t, false);
+   ENUM_TIMEFRAMES tf = sbTf[j];
+   int sh = iBarShift(_Symbol, tf, c3t, false);
    if(sh < 0) return;
    int from = sh;
-   if(sbET == 0) from = (int)MathMin(sh + 1500, iBars(_Symbol, sbTf) - 1);
+   if(sbET[j] == 0) from = (int)MathMin(sh + 1500, iBars(_Symbol, tf) - 1);
    else
    {
-      int p = iBarShift(_Symbol, sbTf, sbET, false);
+      int p = iBarShift(_Symbol, tf, sbET[j], false);
       if(p < 0) return;
       from = p - 1;
    }
@@ -114,16 +133,17 @@ void CLeg::SbEmaTo(datetime c3t)
    len[0] = InpELen1; len[1] = InpELen2; len[2] = InpELen3; len[3] = InpELen4;
    for(int k = from; k >= sh; k--)
    {
-      double v = iClose(_Symbol, sbTf, k);
+      double v = iClose(_Symbol, tf, k);
       if(v <= 0) continue;
       for(int q = 0; q < 4; q++)
       {
-         if(sbEN < len[q]) { sbES[q] += v; if(sbEN + 1 == len[q]) sbE[q] = sbES[q] / len[q]; }
-         else sbE[q] += 2.0 / (len[q] + 1) * (v - sbE[q]);
+         int e = j * 4 + q;
+         if(sbEN[j] < len[q]) { sbES[e] += v; if(sbEN[j] + 1 == len[q]) sbE[e] = sbES[e] / len[q]; }
+         else sbE[e] += 2.0 / (len[q] + 1) * (v - sbE[e]);
       }
-      sbEN++;
+      sbEN[j]++;
    }
-   if(from >= sh) sbET = iTime(_Symbol, sbTf, sh);
+   if(from >= sh) sbET[j] = iTime(_Symbol, tf, sh);
 }
 //--- the chart's slow EMA: one more close
 void CLeg::SbCEFold(double v)
@@ -132,20 +152,21 @@ void CLeg::SbCEFold(double v)
    else sbCE += 2.0 / (InpELen4 + 1) * (v - sbCE);
    sbCEN++;
 }
-//--- the zone timeframe's EMAs stacked: 1 fast > 2 > 3 > slow, -1 the other way, 0 neither (or not ready)
-int CLeg::SbStack()
+//--- zone timeframe j's EMAs stacked: 1 fast > 2 > 3 > slow, -1 the other way, 0 neither (or not ready)
+int CLeg::SbStack(int j)
 {
-   if(sbEN < MathMax(MathMax(InpELen1, InpELen2), MathMax(InpELen3, InpELen4))) return 0;
-   if(sbE[0] > sbE[1] && sbE[1] > sbE[2] && sbE[2] > sbE[3]) return 1;
-   if(sbE[0] < sbE[1] && sbE[1] < sbE[2] && sbE[2] < sbE[3]) return -1;
+   if(sbEN[j] < MathMax(MathMax(InpELen1, InpELen2), MathMax(InpELen3, InpELen4))) return 0;
+   int e = j * 4;
+   if(sbE[e] > sbE[e + 1] && sbE[e + 1] > sbE[e + 2] && sbE[e + 2] > sbE[e + 3]) return 1;
+   if(sbE[e] < sbE[e + 1] && sbE[e + 1] < sbE[e + 2] && sbE[e + 2] < sbE[e + 3]) return -1;
    return 0;
 }
-//--- a new zone (and its rectangle); the oldest live zone goes when there are more than the limit
-void CLeg::SbNew(int d, double top, double bot, datetime t1c, datetime c3t, bool c3w, datetime tNow)
+//--- a new zone of timeframe j (and its rectangle); that timeframe's oldest live zone goes when it has more than the limit
+void CLeg::SbNew(int j, int d, double top, double bot, datetime t1c, datetime c3t, bool c3w, datetime tNow)
 {
    int n = ArraySize(sbZ);
    ArrayResize(sbZ, n + 1);
-   sbZ[n].dir = d; sbZ[n].top = top; sbZ[n].bot = bot; sbZ[n].tEnd = (datetime)((long)c3t + (long)(InpMaxAge + 1) * sbSec);
+   sbZ[n].k = j; sbZ[n].dir = d; sbZ[n].top = top; sbZ[n].bot = bot; sbZ[n].tEnd = (datetime)((long)c3t + (long)(InpMaxAge + 1) * sbSec[j]);
    sbZ[n].tap = -1; sbZ[n].winEnd = 0; sbZ[n].c3w = c3w; sbZ[n].bx = "";
    if(InpZoneShow && gCanDraw)
    {
@@ -159,12 +180,14 @@ void CLeg::SbNew(int d, double top, double bot, datetime t1c, datetime c3t, bool
          ObjectSetInteger(0, nm, OBJPROP_BACK, true);
          ObjectSetInteger(0, nm, OBJPROP_SELECTABLE, false);
          ObjectSetInteger(0, nm, OBJPROP_HIDDEN, true);
-         ObjectSetString(0, nm, OBJPROP_TOOLTIP, (d == 1 ? "Bullish " : "Bearish ") + TfName((int)sbTf) + " strong order block " + DoubleToString(bot, _Digits) + " - " + DoubleToString(top, _Digits));
+         ObjectSetString(0, nm, OBJPROP_TOOLTIP, (d == 1 ? "Bullish " : "Bearish ") + TfName((int)sbTf[j]) + " strong order block " + DoubleToString(bot, _Digits) + " - " + DoubleToString(top, _Digits));
          sbZ[n].bx = nm;
       }
    }
-   int live = n + 1;
-   if(live > InpMaxLive) SbEnd(0, tNow);
+   int live = 0, first = -1;
+   for(int i = 0; i <= n; i++)
+      if(sbZ[i].k == j) { live++; if(first < 0) first = i; }
+   if(live > InpMaxLive && first >= 0) SbEnd(first, tNow);
 }
 //--- a zone ends: its rectangle stops at this bar (kept) or goes
 void CLeg::SbEnd(int i, datetime tNow)
@@ -179,28 +202,30 @@ void CLeg::SbEnd(int i, datetime tNow)
    for(int k = i; k < n - 1; k++) sbZ[k] = sbZ[k + 1];
    ArrayResize(sbZ, n - 1);
 }
-//--- one closed chart bar (shift s, open time t): a new zone-timeframe candle makes a zone from the last three CLOSED candles of that
-//--- timeframe (no look-ahead: the candle holding this bar is still open); then every live zone, newest first: life, tap, the close
-//--- beyond it, the displacement FVG (candle 1 = 2 bars back, candle 2 = 1 bar back, candle 3 = this bar) and the filters. The
-//--- newest zone's setup that passes is this bar's signal (sbSig, sbEnt, sbStp); a zone with a setup ends (passed or not)
+//--- one closed chart bar (shift s, open time t): for each zone timeframe (lowest first) a new candle makes a zone from its last three
+//--- CLOSED candles (no look-ahead: the candle holding this bar is still open); then every live zone, newest first: life, tap, the close
+//--- beyond it, the displacement FVG (candle 1 = 2 bars back, candle 2 = 1 bar back, candle 3 = this bar) and its timeframe's filters.
+//--- The newest zone's setup that passes is this bar's signal (sbSig, sbEnt, sbStp, sbK); a zone with a setup ends (passed or not)
 void CLeg::SobBar(int s, datetime t, double h, double l, double c, double atrP, bool haveAtrP)
 {
-   sbSig = 0; sbEnt = 0; sbStp = 0;
+   sbSig = 0; sbEnt = 0; sbStp = 0; sbK = -1;
    SbCEFold(c);
-   int hs = iBarShift(_Symbol, sbTf, t, false);
-   if(hs >= 0)
+   for(int j = 0; j < sbN; j++)
    {
-      datetime c3t = iTime(_Symbol, sbTf, hs + 1);
-      if(c3t > 0 && c3t != sbC3T && iTime(_Symbol, sbTf, hs + 3) > 0)
+      ENUM_TIMEFRAMES tf = sbTf[j];
+      int hs = iBarShift(_Symbol, tf, t, false);
+      if(hs < 0) continue;
+      datetime c3t = iTime(_Symbol, tf, hs + 1);
+      if(c3t > 0 && c3t != sbC3T[j] && iTime(_Symbol, tf, hs + 3) > 0)
       {
-         sbC3T = c3t;
-         SbEmaTo(c3t);
-         double o1 = iOpen(_Symbol, sbTf, hs + 3), c1 = iClose(_Symbol, sbTf, hs + 3), h1 = iHigh(_Symbol, sbTf, hs + 3), l1 = iLow(_Symbol, sbTf, hs + 3);
-         double h2 = iHigh(_Symbol, sbTf, hs + 2), l2 = iLow(_Symbol, sbTf, hs + 2);
-         double o3 = iOpen(_Symbol, sbTf, hs + 1), c3 = iClose(_Symbol, sbTf, hs + 1), h3 = iHigh(_Symbol, sbTf, hs + 1), l3 = iLow(_Symbol, sbTf, hs + 1);
+         sbC3T[j] = c3t;
+         SbEmaTo(j, c3t);
+         double o1 = iOpen(_Symbol, tf, hs + 3), c1 = iClose(_Symbol, tf, hs + 3), h1 = iHigh(_Symbol, tf, hs + 3), l1 = iLow(_Symbol, tf, hs + 3);
+         double h2 = iHigh(_Symbol, tf, hs + 2), l2 = iLow(_Symbol, tf, hs + 2);
+         double o3 = iOpen(_Symbol, tf, hs + 1), c3 = iClose(_Symbol, tf, hs + 1), h3 = iHigh(_Symbol, tf, hs + 1), l3 = iLow(_Symbol, tf, hs + 1);
          bool bu = c1 < o1 && l2 >= l1 && h3 > h2;
          bool be = c1 > o1 && h2 <= h1 && l3 < l2;
-         if(bu || be) SbNew(bu ? 1 : -1, h1, l1, iTime(_Symbol, sbTf, hs + 3), c3t, bu ? c3 > o3 : c3 < o3, t);
+         if(bu || be) SbNew(j, bu ? 1 : -1, h1, l1, iTime(_Symbol, tf, hs + 3), c3t, bu ? c3 > o3 : c3 < o3, t);
       }
    }
    int n = ArraySize(sbZ);
@@ -210,16 +235,15 @@ void CLeg::SobBar(int s, datetime t, double h, double l, double c, double atrP, 
    bool fvgUp = dispOk && l > Hi(s + 2) && Cl(s + 1) > Op(s + 1);
    bool fvgDn = dispOk && h < Lo(s + 2) && Cl(s + 1) < Op(s + 1);
    double lo12 = MathMin(Lo(s + 2), Lo(s + 1)), hi12 = MathMax(Hi(s + 2), Hi(s + 1));
-   bool eOk = sbEN >= InpELen4, cOk = sbCEN >= InpELen4;
-   int stk = SbStack();
+   bool cOk = sbCEN >= InpELen4;
    for(int i = n - 1; i >= 0; i--)
    {
       bool rm = false;
-      int d = sbZ[i].dir;
+      int d = sbZ[i].dir, k = sbZ[i].k;
       if(sbZ[i].tap < 0)
       {
          if(t >= sbZ[i].tEnd) rm = true;
-         else if(d == 1 ? l <= sbZ[i].top : h >= sbZ[i].bot) { sbZ[i].tap = bi; sbZ[i].winEnd = bi + sbWin; }
+         else if(d == 1 ? l <= sbZ[i].top : h >= sbZ[i].bot) { sbZ[i].tap = bi; sbZ[i].winEnd = bi + sbWin[k]; }
       }
       if(!rm && sbZ[i].tap >= 0)
       {
@@ -230,13 +254,14 @@ void CLeg::SobBar(int s, datetime t, double h, double l, double c, double atrP, 
                                                          : fvgDn && hi12 >= sbZ[i].bot && MathMax(hi12, h) < sbZ[i].top);
             if(setup)
             {
-               bool pass = (d == 1 ? InpAllowLong : InpAllowShort) && (!sbFoe || (eOk && d * (c - sbE[3]) > 0)) && (!sbFst || stk == d) &&
-                           (!sbFen || (cOk && d * (c - sbCE) > 0)) && (!sbFc3 || sbZ[i].c3w) && (sbFdm <= 0 || rngB < sbFdm * atrP);
+               bool eOk = sbEN[k] >= InpELen4;
+               bool pass = (d == 1 ? InpAllowLong : InpAllowShort) && (!sbFoe[k] || (eOk && d * (c - sbE[k * 4 + 3]) > 0)) && (!sbFst[k] || SbStack(k) == d) &&
+                           (!sbFen[k] || (cOk && d * (c - sbCE) > 0)) && (!sbFc3[k] || sbZ[i].c3w) && (sbFdm[k] <= 0 || rngB < sbFdm[k] * atrP);
                sbSigN++;
                if(pass)
                {
                   sbPassN++;
-                  if(sbSig == 0) { sbSig = d; sbEnt = d == 1 ? l : h; sbStp = d == 1 ? sbZ[i].bot : sbZ[i].top; }
+                  if(sbSig == 0) { sbSig = d; sbEnt = d == 1 ? l : h; sbStp = d == 1 ? sbZ[i].bot : sbZ[i].top; sbK = k; }
                }
                rm = true;
             }
@@ -284,7 +309,7 @@ rep('      ObjectSetInteger(0, nm, OBJPROP_COLOR, InpVwapColor);\n      ObjectSe
 rep('"VWAP " + DoubleToString(v, _Digits)', '"EMA " + IntegerToString(InpELen4) + " " + DoubleToString(v, _Digits)')
 rep('   VwDraw(bt);                                          // v4.4: the VWAP line (its own switch, also with the markings off)',
     '   VwDraw(bt);                                          // the slow EMA line (its own switch, also with the markings off)')
-rep('bt + PeriodSeconds() * gpRetestBars, lim', 'bt + PeriodSeconds() * sbWin, lim')
+rep('bt + PeriodSeconds() * gpRetestBars, lim', 'bt + PeriodSeconds() * trWin, lim')
 
 # ---------------------------------------------------------------- state text and table
 rep('''   string why = trSkip == 1 ? "TOO FAR FROM VWAP" : (trSkip == 2 ? "CHOPPY VWAP SESSION" : (trSkip == 3 ? "1H EMA20 TOO FAST" : (trSkip == 4 ? "TOO CLOSE TO VWAP" :
@@ -293,9 +318,10 @@ rep('''   string why = trSkip == 1 ? "TOO FAR FROM VWAP" : (trSkip == 2 ? "CHOPP
 rep('   if(!gpTfOk) s = "WRONG CHART: " + TfName(gpTf) + " PRESET, NO TRADES";\n', '')
 i = s.index('   TblAdd(SetupsUse() == SET_GRID ?')
 j = s.index('\n', s.index('   TblAdd("STATE"', i)) + 1
-s = s[:i] + r'''   string zn = gZi == 4 ? TfName((int)_Period) + " (chart)" : TfName((int)sbTf);
-   TblAdd(gLeg > 0 || InpGrid ? "GRID LEG " + IntegerToString(gLeg + 1) + ": " + TfName((int)sbTf) + " ZONES" : "STRONG ORDER BLOCK + FVG",
-          "EA v1.0 | " + zn + " zones on " + TfName((int)_Period) + " | magic " + IntegerToString(gMagic), white, C'61,143,214');
+s = s[:i] + r'''   string zn = "";
+   for(int j = 0; j < sbN; j++) zn += (j > 0 ? " + " : "") + (sbZi[j] == 8 ? TfName((int)_Period) + " (chart)" : ZoneName(sbZi[j]));
+   TblAdd(InpMode == SBM_GRID ? "GRID LEG " + IntegerToString(gLeg + 1) + ": " + zn + " ZONES" : InpMode == SBM_OTA ? "STRONG OB + FVG: ONE AT A TIME" : "STRONG ORDER BLOCK + FVG",
+          "EA v1.1 | " + zn + " zones on " + TfName((int)_Period) + " | magic " + IntegerToString(gMagic), white, C'61,143,214');
    TblAdd("STATE", gStateTxt, white, act ? (st == 2 ? C'76,175,80' : C'242,54,69') : (armed ? C'255,152,0' : C'93,96,107'));
    TblAdd("ZONES | SETUPS | PASSED FILTERS", IntegerToString(ArraySize(sbZ)) + " live | " + IntegerToString(sbSigN) + " | " + IntegerToString(sbPassN) +
           (InpFltMode == SBF_OFF ? " (filters off)" : InpFltMode == SBF_CUS ? " (custom filters)" : " (researched filters)"), white, cell);
@@ -320,8 +346,9 @@ rep('   bullN = 0; bearN = 0; prevNet = 0; havePrev = false;\n   sesO = 0; sesH 
 rep('   trSkip = 0; trMkt = false; trSrc = 0; SnReset(); smc.Reset(); smSig = 0; smEnt = 0; smStp = 0; lastRes = "-";',
     '   trMkt = false; trSrc = 0; lastRes = "-";')
 rep('   vxSide = 0; vxN = 0; tchL = 1000000; tchS = 1000000; hK = -1; hC = 0; hSum = 0; hNum = 0; ArrayInitialize(hE, 0.0);\n',
-    '   ArrayResize(sbZ, 0); sbC3T = 0; ArrayInitialize(sbE, 0.0); ArrayInitialize(sbES, 0.0); sbEN = 0; sbET = 0; sbCE = 0; sbCES = 0; sbCEN = 0;\n'
-    '   sbSig = 0; sbEnt = 0; sbStp = 0; sbSigN = 0; sbPassN = 0;\n')
+    '   ArrayResize(sbZ, 0); ArrayInitialize(sbE, 0.0); ArrayInitialize(sbES, 0.0); sbCE = 0; sbCES = 0; sbCEN = 0;\n'
+    '   for(int j = 0; j < 9; j++) { sbC3T[j] = 0; sbEN[j] = 0; sbET[j] = 0; }\n'
+    '   sbSig = 0; sbEnt = 0; sbStp = 0; sbK = -1; trWin = 1; sbSigN = 0; sbPassN = 0;\n')
 
 # ---------------------------------------------------------------- Init
 rep('''   gMagic = InpMagic + gLeg; gPfx = gLeg == 0 ? "ARM_" : gLeg == 1 ? "ARN_" : "ARO_";   // v6.1: the leg's magic number and chart objects''',
@@ -332,9 +359,10 @@ rep('''   PresetApply();                                        // v4.8: the pre
    gSrcM = SetupsUse() == SET_GRID ? gLeg == 2 : (SetupsUse() == SET_SMC || SetupsUse() == SET_ONE);
    smc.Init();                                           // v7.0: the SMC settings (tick, pip, higher timeframe) before the reset and warm-up
 ''', '''   InputsApply();                                        // the values the engine uses, before anything uses them
-   SbSetup();                                            // the leg's zone timeframe, window and filters
-   if(iBars(_Symbol, sbTf) < 4 || iTime(_Symbol, sbTf, 1) <= 0)   // the zone timeframe's candles (MT5 loads them on the first request)
-      Print("The ", TfName((int)sbTf), " history is not loaded yet: zones start once it is. Open a ", TfName((int)sbTf), " chart of ", _Symbol, " once, or attach the EA again.");
+   SbSetup();                                            // the leg's zone timeframes, windows and filters
+   for(int j = 0; j < sbN; j++)
+      if(iBars(_Symbol, sbTf[j]) < 4 || iTime(_Symbol, sbTf[j], 1) <= 0)   // the zone timeframe's candles (MT5 loads them on the first request)
+         Print("The ", TfName((int)sbTf[j]), " history is not loaded yet: zones start once it is. Open a ", TfName((int)sbTf[j]), " chart of ", _Symbol, " once, or attach the EA again.");
 ''')
 rep('''      string tpN = SvExtra("tfp");                      // v4.8: 1 = the timeframe was set by a preset
       bool fromPreset = GlobalVariableCheck(tpN) && GlobalVariableGet(tpN) > 0;
@@ -382,43 +410,47 @@ rep('''      string m = "Another chart on " + _Symbol + " runs an older AuctionR
 # ---------------------------------------------------------------- the legs and the event handlers
 i = s.index('//=== v6.1 the event handlers:')
 j = s.index('void OnDeinit(const int reason)')
-s = s[:i] + r'''//=== the legs: grid off = one leg (the Zone timeframe input, magic + 0); grid on = each ticked timeframe at or above the chart's, the
-//=== lowest first, at most three (magic + 0 / 1 / 2 / 3 for 5m / 15m / 1h / 4h; a hedging account) ===
+s = s[:i] + r'''//=== the legs: single timeframe = one leg (the Zone timeframe input, magic + 0); one trade at a time = one leg trading every ticked
+//=== timeframe at or above the chart's (magic + 0); true grid = a leg per ticked timeframe at or above the chart's, the lowest first, at
+//=== most three (magic + the timeframe index: 0 1m, 1 3m, 2 5m, 3 15m, 4 30m, 5 1h, 6 2h, 7 4h; a hedging account) ===
 CLeg gEA0;
 CLeg gEA1;
 CLeg gEA2;
 int  gLegN = 0;
-string ZoneName(int zi) { return zi == 0 ? "5m" : zi == 1 ? "15m" : zi == 2 ? "1h" : zi == 3 ? "4h" : "chart"; }
 
 int OnInit()
 {
    int cs = PeriodSeconds(_Period);
-   int sec[4];
-   sec[0] = 300; sec[1] = 900; sec[2] = 3600; sec[3] = 14400;
-   bool tick[4];
-   tick[0] = InpG5; tick[1] = InpG15; tick[2] = InpG60; tick[3] = InpG240;
+   bool tick[8];
+   tick[0] = InpG1; tick[1] = InpG3; tick[2] = InpG5; tick[3] = InpG15; tick[4] = InpG30; tick[5] = InpG60; tick[6] = InpG120; tick[7] = InpG240;
    int z[3];
    z[0] = -1; z[1] = -1; z[2] = -1;
+   int zm = 0;
+   string names = "";
    gLegN = 0;
-   if(InpGrid)
+   if(InpMode != SBM_ONE)
    {
-      for(int k = 0; k < 4; k++)
+      int n = 0;
+      for(int k = 0; k < 8; k++)
       {
-         if(!tick[k] || sec[k] < cs) continue;
-         if(gLegN < 3) { z[gLegN] = k; gLegN++; }
+         if(!tick[k] || PeriodSeconds(ZoneTf(k)) < cs) continue;
+         if(InpMode == SBM_OTA) { zm |= 1 << k; names += (n > 0 ? " + " : "") + ZoneName(k); n++; }
+         else if(n < 3) { z[n] = k; n++; }
          else Print("Grid: at most 3 legs, so the ", ZoneName(k), " leg is not traded.");
       }
-      if(gLegN == 0)
+      if(n == 0)
       {
-         string m = "Grid: no ticked timeframe at or above the chart's (" + gEA0.TfName((int)_Period) + "). Tick 5m, 15m, 1h or 4h, or use a lower chart.";
+         string m = "No ticked timeframe at or above the chart's (" + gEA0.TfName((int)_Period) + "). Tick 1m, 3m, 5m, 15m, 30m, 1h, 2h or 4h at or above it, or use a lower chart.";
          Print(m); Alert(m);
          return INIT_PARAMETERS_INCORRECT;
       }
+      if(InpMode == SBM_OTA) { z[0] = 9; gLegN = 1; Print("One trade at a time: the ", names, " zones."); }
+      else gLegN = n;
    }
    else
    {
       int zi = (int)InpZoneTf;
-      if(zi != 4 && sec[zi] < cs)
+      if(zi != 8 && PeriodSeconds(ZoneTf(zi)) < cs)
       {
          string m = ZoneName(zi) + " zones need a chart of " + ZoneName(zi) + " or lower (this chart is " + gEA0.TfName((int)_Period) + "). Choose another zone timeframe or a lower chart.";
          Print(m); Alert(m);
@@ -428,13 +460,16 @@ int OnInit()
    }
    if(gLegN > 1 && AccountInfoInteger(ACCOUNT_LOGIN) != 0 && (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
    {
-      string m = "Grid: this account is not a hedging account, so the legs cannot hold their own trades. Use a hedging account, or switch the grid off.";
+      string m = "Grid: this account is not a hedging account, so the legs cannot hold their own trades. Use a hedging account, one trade at a time, or a single timeframe.";
       Print(m); Alert(m);
       return INIT_PARAMETERS_INCORRECT;
    }
    gEA0.gLeg = 0; gEA1.gLeg = 1; gEA2.gLeg = 2;
    gEA0.gZi = z[0]; gEA1.gZi = z[1]; gEA2.gZi = z[2];
-   gEA0.gMagOff = InpGrid ? z[0] : 0; gEA1.gMagOff = z[1]; gEA2.gMagOff = z[2];
+   gEA0.gZm = z[0] == 9 ? zm : 1 << z[0];
+   gEA1.gZm = z[1] >= 0 ? 1 << z[1] : 0;
+   gEA2.gZm = z[2] >= 0 ? 1 << z[2] : 0;
+   gEA0.gMagOff = InpMode == SBM_GRID ? z[0] : 0; gEA1.gMagOff = z[1]; gEA2.gMagOff = z[2];
    int r = gEA0.Init();
    if(r != INIT_SUCCEEDED || gLegN == 1) return r;
    r = gEA1.Init();
