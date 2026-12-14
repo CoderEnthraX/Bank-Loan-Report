@@ -1484,3 +1484,9 @@ Pick rules:
     copies in `Research/scratchpad/`), built from `sobpine/sob_template.pine` by `sobpine/build.py`. 5m / 15m / 1h / 4h zones, researched
     filter set per timeframe (5m / 15m: `sob/combos_lt.py`, no edge, kept as context). Checks: parse, shadow / inline / strategy lints 0;
     `sobpine/pine_twin.py` = research setups exactly (H1 2,875/2,875, H4 797/797, filters agree on all).
+69. **Strong OB with the full ARSM settings + grid: Pine strategy and EA (asked 2026-12-14).** `TradingView/Strong_OB_FVG_Grid_Strategy.pine`
+    (`sobpine/build_grid.py`) and `MetaTrader5/StrongObFvgGridEA.mq5` (`sobpine/build_ea.py` + `build_ea2.py`), .txt copies in
+    `Research/scratchpad/`. ARSM execution / money / time code unchanged, signal = Strong OB engine; grid optional (off), checkbox per
+    5m / 15m / 1h / 4h, legs = ticked TFs >= chart, max 3; money and time settings off by default; EA magic 260614 (+ TF index in the
+    grid), prefixes SOB*/SOX*. Checks: Pine lints 0, mq5check 0/0; simulator (`sobpine/build_sob_sim.sh` + `sim_impl_sob.h`: adds
+    M15 / H1 / H4 candles and SIMCHART=15) EA setups = `sobpine/ea_twin.py` = `pine_twin.py` in every config (1h/M5 full 1,387/1,387).

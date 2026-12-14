@@ -2030,6 +2030,35 @@ port) gives the same signals as the research on 1h zones / 5m chart (2,875 of 2,
 (797 of 797); the researched filters agree on every one. Chart-candle TP rates 66.8 / 50.9 / 41.6 / 35.1% (1h) vs 67.1 / 51.4 / 42.0 /
 35.3% on minutes. Past results; the filters were chosen after seeing the data.
 
+### Strong Order Block + FVG with the full money settings and the grid (`Strong_OB_FVG_Grid_Strategy.pine`, EA `StrongObFvgGridEA.mq5`, December 2026)
+
+The same strong order block + FVG signal inside the complete framework of `Auction_Retest_Sniper_SMC_Strategy.pine` / its EA:
+targets and stop moves, BE / salvage triggers, partial profits (EA), position size (fixed $, lots, % of equity, by risk or profit),
+hard cap, costs, loss recovery (all modes incl. Crooks A - X, ladder, money rules), streaks and pauses, monthly lock and restart,
+restart memory (EA), force-close / weekend / news, days, hours and kill zones. Built by `Research/scratchpad/sobpine/build_grid.py`
+(Pine) and `build_ea.py` (+ `build_ea2.py`, EA) from those files, so that code is the tested one, unchanged. Money settings and time
+filters are **off by default** (no loss recovery, every day and hour, no force-close or news window, spread and commission 0).
+
+- **Zone timeframe (grid off, default):** one leg, the chart's own timeframe by default; or 5m / 15m / 1h / 4h zones at or above the
+  chart's (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). A lower one is refused with a message.
+- **Grid (optional, off by default):** a checkbox per timeframe (5m, 15m, 1h ticked; 4h not). Every ticked timeframe at or above the
+  chart's is its own leg with its own trade and money state, at most three, the lowest first: on a 5m chart 5m + 15m + 1h (or only
+  5m + 15m, or 5m + 1h, as ticked); on a 15m chart 15m + 1h (+ 4h if ticked); on a 1h chart 1h (+ 4h).
+  - TradingView holds one net position, so its legs trade in the same direction at one time (a leg whose signal points the other
+    way waits).
+  - The EA holds a real trade per leg (magic + 0 / 1 / 2 / 3 for the 5m / 15m / 1h / 4h leg; a hedging account), and shows a table
+    per leg.
+- **Signal:** exactly the Strong OB indicator's (zones one closed candle back, tap, displacement FVG within the window, limit at the
+  gap's edge, stop at the zone's far edge, researched / custom / no EMA filters). A newer signal replaces a waiting limit; the limit
+  lives the window (2 zone candles).
+
+Checks (December 2026): Pine parse, undefined-name, shadow, inline and strategy lints all 0. EA: `mq5check` 0 errors 0 warnings.
+On the broker simulator (FxPro gold M1, Jun - Oct 2026, and Dec 2023 - Oct 2026) every EA setup equals the Python twin
+(`sobpine/ea_twin.py`), which equals `pine_twin.py` (= the research): 1h zones on M5 1,387 of 1,387 (327 passed the filters);
+Jun - Oct 2026: 1h / M5 145, chart zones / M5 267, 4h / M15 43, custom filters / M15 82, grid M5 (5m 267, 15m 242, 1h 145), grid M15
+(15m 82, 1h 55, 4h 43), all equal, filter verdicts too. Restarts, new inputs, timeframe switches and the money / time settings ran
+without errors. Zones traded on their own chart timeframe (e.g. 5m zones on a 5m chart) were not part of the research.
+
 ## Same signals in the indicator, the strategy and the EA
 
 The indicator and the strategy contain a **byte-identical ENGINE block** (between `// >>> ENGINE BEGIN` and `// <<< ENGINE END`, plus the shared
