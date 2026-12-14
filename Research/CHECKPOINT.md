@@ -1466,3 +1466,11 @@ Pick rules:
 - The same study on another broker's gold data.
 - Real-tick spreads and slippage for M1 and M5.
 - Add "trade only in active hours" as a recommended default for M1 and M5.
+66. **Strong order block research: H1 / H4 strong OB -> M5 / M15 displacement FVG, gold 2021 - 2 Oct 2026 (asked 2026-12-14).**
+    `Research/scratchpad/sob/`: `htf_obs.py` (SMC indicator OBs via smcgrid/smc_twin.py, msStr off; each OB tagged strong = its main
+    leg came from a BOS / CHOCH with the IDM swept first), `trades.py` (tap -> displacement FVG -> limit at FVG edge, stop OB far edge,
+    M1 outcomes 0.5/1/1.5/2R; variants main / relaxed / long / relaxed_long x swing / any OB), `analyze.py` (conditions, train 2021-23
+    vs test 2024-26), `build_xlsx.py` -> `Research/deliverables/Gold_Strong_OB_FVG_Research_2021_2026.xlsx`. Checks:
+    `check_outcomes.py` 300 random trades 0 mismatches; every setup re-checked against the rules (2,310, 0 violations).
+    Result: about random (H1 main 115 trades 67.0/50.4/41.7/36.5%, H4 33 trades 69.7/48.5/39.4/30.3% vs 66.7/50/40/33.3%);
+    no EMA / VWAP condition holds in both periods; H4 hints (mid FVG, small displacement) on ~20 trades only.
