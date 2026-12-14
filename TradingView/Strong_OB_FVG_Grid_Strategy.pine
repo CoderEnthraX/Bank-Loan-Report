@@ -1,0 +1,2238 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//  STRONG ORDER BLOCK + FVG STRATEGY [GRID] — v1.0
+//
+//  SIGNAL. STRONG ORDER BLOCK on 5m / 15m / 1h / 4h or the chart's own timeframe (bullish; bearish mirrored): candle 1 red = the zone
+//  (its high - low), candle 2 does NOT sweep candle 1 (low 2 >= low 1), candle 3's high above candle 2's high (candle 3 may close inside
+//  candle 2). The zone is live from the close of candle 3 (each timeframe is read one closed candle back: no repainting). On the chart
+//  timeframe price taps the zone, then within the window (2 zone candles) a displacement FVG leaves it: c1 c2 c3 with low 3 > high 1,
+//  c2 green with a body >= 60% of its range and a range >= 1 ATR, starting in the zone and staying above its low. Limit at low 3 (the FVG
+//  edge), stop at the zone's low; the limit lives for the same window. A chart close below the zone's low first, or no FVG in the window,
+//  ends the zone. EMA filters: the researched set per timeframe (see EMA FILTERS), custom switches or off.
+//
+//  ZONE TIMEFRAME AND GRID. Grid off (default): one leg, the zones of "Zone Timeframe" (default: the chart's own timeframe; a higher one
+//  gives entries on the chart below it, e.g. 1h zones on a 5m chart = the researched model). Grid on: every ticked timeframe at or above
+//  the chart's trades as its own leg, with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first; on a 5m
+//  chart 5m + 15m + 1h, on a 15m chart 15m + 1h). TradingView holds one net position, so the legs trade in the same direction at one time
+//  (a leg's signal against another leg's open trade or working order is skipped); the EA trades both directions on a hedging account.
+//
+//  EVERYTHING ELSE is the execution of Auction_Retest_Sniper_SMC_Strategy (v7.0.1), unchanged: targets TP1 - TP4 and the final exit,
+//  stop moves, BE / salvage triggers, partial profits, position size (fixed $, lots, % of equity; risk or profit), hard cap, leverage and
+//  lots, spread and commission, days and hours, kill zones, streak stops and pauses, monthly profit lock and restart, force-close /
+//  weekend / news windows, loss recovery (Crooks A - X and the rest), money rules (Kelly, 1-3-2-6, equity filter, drawdown cut, cooling-off,
+//  Combos 1 - 5). They are all OFF by default (every day and hour, exit at TP4 = 2R, no recovery, no costs): switch on what you use.
+//  The engine decides every fill, stop move and exit from the chart's bars; the execution copies it into orders (the table shows where
+//  TradingView's fill simulator differs). The same as the MT5 EA StrongObFvgGridEA.
+//
+//  RESEARCH (gold, Jan 2021 - Oct 2026, minute data, signals only, no money rules): 1h zones with 5m entries 67 / 51 / 42 / 35% TP1 - TP4
+//  (0.5 / 1 / 1.5 / 2R); researched filter 70 / 54 / 46 / 40%. 4h zones with 15m entries 68 / 53 / 43 / 35%; filtered 74 / 63 / 50 / 43%.
+//  5m / 15m zones (1m entries): no edge. Zones traded on their own timeframe were not researched. Random entry: 66.7 / 50 / 40 / 33.3%.
+//  Past results; the filters were chosen after seeing the data.
+//
+//  COSTS: TradingView only charges what is set in Settings -> Properties -> Commission. With spread / commission set in SPREAD AND
+//  COMMISSION, enter the value shown in the table row "SET PROPERTIES COMMISSION". LEVERAGE: the "Leverage" input (TradingView's own margin
+//  check is off: margin 0 in Properties).
+// ═══════════════════════════════════════════════════════════════════════════════════════
+strategy("Strong Order Block + FVG Strategy [Grid]", shorttitle = "SOB-GRID", overlay = true, initial_capital = 10000, currency = currency.USD, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 3, close_entries_rule = "ANY", commission_type = strategy.commission.cash_per_contract, commission_value = 0, slippage = 0, process_orders_on_close = false, backtest_fill_limits_assumption = 0, margin_long = 0, margin_short = 0, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
+
+// ═════════════════════════════════════ INPUTS ═════════════════════════════════════════
+
+// >>> ENGINE INPUTS BEGIN
+// ── ORDER BLOCK TIMEFRAMES AND GRID ──
+GRP_Z  = "ORDER BLOCK TIMEFRAMES AND GRID"
+Z_CH   = "Chart timeframe"
+Z_5    = "5m"
+Z_15   = "15m"
+Z_60   = "1h"
+Z_240  = "4h"
+zoneTfIn  = input.string(Z_CH, "Zone Timeframe (grid off)", options = [Z_CH, Z_5, Z_15, Z_60, Z_240], group = GRP_Z, tooltip = "Grid off: the one timeframe whose strong order blocks are traded. Chart timeframe (default) = the chart's own candles. A higher timeframe gives entries on the chart below it (researched: 1h zones on a 5m chart, 4h zones on a 15m chart). It cannot be lower than the chart's.")
+gridIn    = input.bool(false, "Grid: Each Ticked Timeframe Trades As Its Own Leg", group = GRP_Z, tooltip = "Off (default): one leg, the Zone Timeframe above. On: every ticked timeframe below at or above the chart's is its own leg with its own trade, loss recovery and money rules (at most 3 legs, the lowest ticked first). On a 5m chart 5m + 15m + 1h; on a 15m chart 15m + 1h (+ 4h if ticked). TradingView: the legs trade in the same direction at one time.")
+g5        = input.bool(true, "Grid Leg: 5m", group = GRP_Z)
+g15       = input.bool(true, "Grid Leg: 15m", group = GRP_Z)
+g60       = input.bool(true, "Grid Leg: 1h", group = GRP_Z)
+g240      = input.bool(false, "Grid Leg: 4h", group = GRP_Z, tooltip = "The grid's legs: a ticked timeframe is traded when the grid is on and it is at or above the chart's timeframe.")
+maxLive   = input.int(10, "Live Zones Kept Per Timeframe", minval = 1, maxval = 50, group = GRP_Z, tooltip = "The oldest live zone of a timeframe is dropped when a new one would exceed this.")
+maxAge    = input.int(120, "Zone Life Until The First Tap (its own candles)", minval = 1, maxval = 1000, group = GRP_Z)
+allowLong  = input.bool(true, "Longs", group = GRP_Z)
+allowShort = input.bool(true, "Shorts", group = GRP_Z)
+
+// ── EMA FILTERS ──
+GRP_FLT = "EMA FILTERS"
+F_RES   = "Researched set per timeframe"
+F_CUS   = "Custom (the switches below)"
+F_OFF   = "Off (every signal)"
+fltMode = input.string(F_RES, "Filter Set", options = [F_RES, F_CUS, F_OFF], group = GRP_FLT, tooltip = "Researched (gold 2021-2026, held in 2021-23 and 2024-26): 4h and 5m / 15m zones: chart EMA 200 side + the zone timeframe's EMAs stacked with the trade (5m / 15m also displacement under 1.6 ATR). 1h zones: the 1h EMA 200 side + candle 3 closing with the trade + displacement under 1.6 ATR. 'Side' = price above the EMA for longs, below for shorts. Zones on the chart's own timeframe use the set of that timeframe (others: the 5m / 15m set); this was not researched.")
+cObE    = input.bool(true, "Custom: Price On The Trade Side Of The Zone Timeframe's Slow EMA", group = GRP_FLT)
+cObStk  = input.bool(false, "Custom: Zone Timeframe EMAs Fast > 2 > 3 > Slow With The Trade", group = GRP_FLT)
+cEnE    = input.bool(true, "Custom: Price On The Trade Side Of The Chart's Slow EMA", group = GRP_FLT)
+cC3     = input.bool(false, "Custom: Candle 3 Of The Zone Closes In The Trade Direction", group = GRP_FLT)
+cDispMx = input.float(0.0, "Custom: Max Displacement Candle (x ATR, 0 = off)", minval = 0.0, step = 0.1, group = GRP_FLT)
+eLen1   = input.int(20, "EMA Lengths: Fast", minval = 1, group = GRP_FLT)
+eLen2   = input.int(50, "EMA Lengths: 2", minval = 1, group = GRP_FLT)
+eLen3   = input.int(100, "EMA Lengths: 3", minval = 1, group = GRP_FLT)
+eLen4   = input.int(200, "EMA Lengths: Slow", minval = 1, group = GRP_FLT)
+
+// ── ENTRY: DISPLACEMENT FVG ──
+GRP_ENT = "ENTRY: DISPLACEMENT FVG ON THE CHART TIMEFRAME"
+bodyMin = input.float(60.0, "Displacement Candle: Min Body (% of its range)", minval = 0.0, maxval = 100.0, step = 5.0, group = GRP_ENT)
+dispMin = input.float(1.0, "Displacement Candle: Min Range (x ATR)", minval = 0.0, step = 0.1, group = GRP_ENT)
+atrLen  = input.int(14, "ATR Length", minval = 1, group = GRP_ENT)
+winOb   = input.float(2.0, "Window After The Tap And Order Life (zone candles)", minval = 0.1, step = 0.5, group = GRP_ENT, tooltip = "2 = two candles of the zone's timeframe: 2 hours for a 1h zone (24 five-minute candles); 2 chart candles for zones on the chart's own timeframe.")
+
+// ── ZONE DISPLAY ──
+GRP_ZD   = "ZONE DISPLAY"
+showZone = input.bool(true, "Draw The Zones", group = GRP_ZD)
+bullCol  = input.color(color.new(#26A69A, 82), "Bullish Zone · Bearish Zone", inline = "zc", group = GRP_ZD)
+bearCol  = input.color(color.new(#EF5350, 82), "", inline = "zc", group = GRP_ZD)
+keepDone = input.bool(false, "Keep Ended Zones On The Chart", group = GRP_ZD)
+showEma  = input.bool(false, "Plot The Chart's Slow EMA", group = GRP_ZD)
+
+
+GRP_T = "TARGETS, EXIT AND STOP MOVES"
+tp1R   = input.float(0.5, "Targets TP1 · TP2 · TP3 · TP4 (R)", minval = 0.1, step = 0.1, inline = "tp", group = GRP_T)
+tp2R   = input.float(1.0, "", minval = 0.1, step = 0.1, inline = "tp", group = GRP_T)
+tp3R   = input.float(1.5, "", minval = 0.1, step = 0.1, inline = "tp", group = GRP_T)
+tp4R   = input.float(2.0, "", minval = 0.1, step = 0.1, inline = "tp", group = GRP_T, tooltip = "Targets in R (1R = the entry-to-stop distance).")
+exitAt   = input.string("TP4", "Final Exit At", options = ["TP1", "TP2", "TP3", "TP4"], group = GRP_T, tooltip = "The trade closes at this target (TP4 = 2R, the reference) or at the stop.")
+mv1On   = input.bool(false, "When TP1 Hits, Move Stop To (R)", inline = "m1", group = GRP_T)
+mv1R   = input.float(0.0, "", step = 0.1, inline = "m1", group = GRP_T)
+mv2On   = input.bool(false, "When TP2 Hits, Move Stop To (R)", inline = "m2", group = GRP_T)
+mv2R   = input.float(0.6, "", step = 0.1, inline = "m2", group = GRP_T)
+mv3On   = input.bool(false, "When TP3 Hits, Move Stop To (R)", inline = "m3", group = GRP_T, tooltip = "R is measured from the entry: 0 = breakeven, 0.6 = the TP1 level with the default targets, 1 = the TP2 level and so on. The stop only ever moves in the trade's favour; the new stop applies from the next bar.\nBreakeven at +1R (accuracy research): tick TP2 and set it to 0.")
+mv3R   = input.float(0.0, "", step = 0.1, inline = "m3", group = GRP_T)
+beOn   = input.bool(false, "BE Trigger: Stop To Entry Once Up (R)", inline = "trbe", group = GRP_T)
+beR    = input.float(1.5, "", minval = 0.05, step = 0.05, inline = "trbe", group = GRP_T, tooltip = "Off (default). On: once a candle after the fill reaches this many R in profit (the high for a long, the low for a short), the stop moves to the entry from the next candle; the trade then ends at the target or at break-even (costs paid). Only the first of the BE and salvage triggers acts in a trade. Works with any preset (off = as tested). 1R = the stop distance (gold: about 0.27% of the price on M5, 0.52% on M15).\nGold 2021-2026 test (after costs): 1.5R was the best value on M5 and on M15. It helps strategies without a stop move of their own (M15-S8: +51R -> +83R in 2021-23, +44R -> +91R in 2024-26; M5-S1: +67R -> +68R, +45R -> +57R); early values cost a lot (0.3R: the 4 M5 presets -241R in 2021-23, the 6 M15 presets without a partial -468R).")
+svOn   = input.bool(false, "Salvage Trigger: Target To Entry Once Down (R)", inline = "trsv", group = GRP_T)
+svR    = input.float(0.9, "", minval = 0.05, maxval = 0.95, step = 0.05, inline = "trsv", group = GRP_T, tooltip = "Off (default). On: once a candle after the fill reaches this many R against the trade (the low for a long, the high for a short), the final target moves to the entry from the next candle: if the price comes back, the trade ends at break-even instead of waiting for the full target. Below 1 (the stop is at 1R). Only the first of the BE and salvage triggers acts in a trade. Works with any preset (off = as tested).\nGold 2021-2026 test (after costs): every value lowered the results on M5 and M15; 0.9R did the least harm (the 4 M5 presets -33R in 2021-23 and -25R in 2024-26; 0.5R: -170R and -79R), so it is best left off.")
+
+GRP_DL = "DAILY LIMITS AND COOLDOWN"
+cooldownBars = input.int(1, "Cooldown After Exit (bars)", minval = 0, group = GRP_DL, tooltip = "Bars to wait after a leg's exit before it arms a new setup. 0 and 1 are the same: never on the exit bar itself.")
+maxFills     = input.int(10, "Max Fills Per Day (each leg)", minval = 1, group = GRP_DL)
+dayStopR     = input.float(0.0, "Daily Stop (R lost, 0 = off)", minval = 0.0, step = 0.5, group = GRP_DL, tooltip = "No new setups for the rest of the day once the leg's closed trades of the day total this many R lost.")
+fillBarStopR = input.bool(false, "Count Fill-Bar Stops In Daily Stop", group = GRP_DL)
+
+
+GRP_W = "DAYS AND HOURS"
+tzIn      = input.string("Asia/Kolkata", "Time Zone", options = ["Asia/Kolkata", "Exchange", "UTC", "Europe/London", "America/New_York", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney"], group = GRP_W, tooltip = "Time zone for the days and hours below (and the strategy's force-close, weekend and news times).")
+dayOn     = input.bool(false, "Trade Only On The Ticked Days", group = GRP_W, tooltip = "Off = every day. On (default: Tuesday, Wednesday, Thursday) = new setups are only armed on the ticked days (in the time zone above); open trades and armed limits are left to finish.")
+dMon      = input.bool(false, "Mon", group = GRP_W)
+dTue      = input.bool(true, "Tue", group = GRP_W)
+dWed      = input.bool(true, "Wed", group = GRP_W)
+dThu      = input.bool(true, "Thu", group = GRP_W)
+dFri      = input.bool(false, "Fri", group = GRP_W)
+dSat      = input.bool(false, "Sat", group = GRP_W)
+dSun      = input.bool(false, "Sun", group = GRP_W)
+hoursOn   = input.bool(false, "Trade Only Between", inline = "hr", group = GRP_W)
+hoursSess   = input.session("0600-2300", "", inline = "hr", group = GRP_W, tooltip = "New setups are only armed inside these hours (in the time zone above). Open trades and armed limits are left to finish.")
+kzOn      = input.bool(false, "Trade Only In Kill Zones (Indian time)", group = GRP_W, tooltip = "Off = all hours. On (default: Asia, London, New York) = new setups are only armed inside the ticked kill zones below, in Indian Standard Time whatever the time zone above. Open trades and armed limits are left to finish.")
+kzAsia    = input.bool(true, "Asia 05:30-09:30", group = GRP_W)
+kzLon     = input.bool(true, "London 11:30-14:30", group = GRP_W)
+kzNy      = input.bool(true, "New York 16:30-19:30", group = GRP_W)
+kzLc      = input.bool(false, "London Close 19:30-21:30", group = GRP_W)
+kzAuto    = input.bool(true, "Kill Zones Follow London / New York Summer Time", group = GRP_W, tooltip = "On (default): the London and London Close zones move 1 hour later while London is on winter time (last Sunday of October to last Sunday of March: 12:30-15:30 and 20:30-22:30 IST), and the New York zone while New York is on winter time (first Sunday of November to second Sunday of March: 17:30-20:30 IST). Asia never moves (Tokyo has no summer time). The times shown are the summer times in IST.\nOff: fixed Indian times, moved only by the shift below.")
+kzShift   = input.int(0, "Shift All Kill Zones (hours)", options = [-2, -1, 0, 1, 2], group = GRP_W, tooltip = "Moves every kill zone by this many hours, start and end (e.g. +1: Asia 06:30-10:30), on top of the automatic summer / winter time above.")
+string tzUse = tzIn == "Exchange" ? syminfo.timezone : tzIn
+
+GRP_S = "STYLE"
+showMarks  = input.bool(true, "Show Trade Markings", group = GRP_S, tooltip = "One switch for everything drawn per trade: the armed limit line, the target and stop boxes, the entry and TP lines and the fill triangles. The table has its own switch.")
+tgtFill    = input.color(color.new(#089981, 78), "Target Box · Border", inline = "s1", group = GRP_S)
+tgtBorder  = input.color(color.new(#00E676, 0), "", inline = "s1", group = GRP_S)
+stopFill   = input.color(color.new(#F23645, 78), "Stop Box · Border", inline = "s2", group = GRP_S)
+stopBorder = input.color(color.new(#FF4F8B, 0), "", inline = "s2", group = GRP_S)
+tpLineCol  = input.color(color.new(#69F0AE, 0), "TP Lines · Entry Line", inline = "s3", group = GRP_S)
+entryCol   = input.color(color.new(#FFFFFF, 0), "", inline = "s3", group = GRP_S)
+limitCol   = input.color(color.new(#FFFFFF, 0), "Armed Limit (dashed)", inline = "s4", group = GRP_S)
+markCol    = input.color(color.new(#FFFFFF, 0), "Fill Markers: Long ▲ · Short ▼", inline = "s5", group = GRP_S)
+markColS   = input.color(color.new(#FFCDD2, 0), "", inline = "s5", group = GRP_S)
+boxBorderW = input.int(1, "Box Border Width", minval = 1, maxval = 4, group = GRP_S)
+maxDrawn   = input.int(100, "Trades Kept On Chart", minval = 1, maxval = 120, group = GRP_S, tooltip = "Each trade draws 2 boxes and up to 4 lines. Older trades are removed whole, so the 500-object limits never strip their lines.")
+if barstate.isfirst and (tp1R > tp2R or tp2R > tp3R or tp3R > tp4R)
+    runtime.error("Targets must be in order: TP1 <= TP2 <= TP3 <= TP4.")
+int   exitK = exitAt == "TP1" ? 1 : exitAt == "TP2" ? 2 : exitAt == "TP3" ? 3 : 4
+float exitR = exitK == 1 ? tp1R : exitK == 2 ? tp2R : exitK == 3 ? tp3R : tp4R
+// <<< ENGINE INPUTS END
+
+GRP_P = "PARTIAL PROFITS (strategy only)"
+p1Pct   = input.float(0.0, "Close % At TP1", minval = 0.0, maxval = 100.0, step = 5.0, group = GRP_P)
+p2Pct   = input.float(0.0, "Close % At TP2", minval = 0.0, maxval = 100.0, step = 5.0, group = GRP_P)
+p3Pct   = input.float(0.0, "Close % At TP3", minval = 0.0, maxval = 100.0, step = 5.0, group = GRP_P, tooltip = "Share of the ORIGINAL position closed at each target before the final exit (0 = no partial). The trade itself still ends at the final exit or the stop, like the signal trades in the table.")
+float pp1 = exitK > 1 ? p1Pct : 0.0
+float pp2 = exitK > 2 ? p2Pct : 0.0
+float pp3 = exitK > 3 ? p3Pct : 0.0
+if barstate.isfirst and pp1 + pp2 + pp3 >= 100.0
+    runtime.error("Partial close % before the final target must add up to less than 100 so something is left for the final exit.")
+
+GRP_R = "RISK AND POSITION SIZE (strategy only)"
+SZ_USD = "Fixed $ risk"
+SZ_LOT = "Fixed lots"
+SZ_PCT = "% of equity at risk"
+sizeMode   = input.string(SZ_USD, "Position Size", options = [SZ_USD, SZ_LOT, SZ_PCT], group = GRP_R, tooltip = "The base trade. The loss recovery rule sizes every trade from it; with No recovery every trade is the base trade.\nFixed $ risk: the base trade loses the Base Risk $ at its stop (commission and spread included).\nFixed lots: the base trade is the Base Lots, whatever its stop (at its stop it loses lots x units per lot x (stop distance x point value + costs per unit)).\n% of equity at risk: the base trade loses this % of the equity at its stop (commission and spread included).")
+SB_RISK    = "Risk: the loss at the stop"
+SB_PROFIT  = "Profit: the win at the final TP"
+sizeBy     = input.string(SB_RISK, "Base And Recovery Amounts Are", options = [SB_RISK, SB_PROFIT], group = GRP_R, tooltip = "Risk (default): the Base Risk $ (or the % of equity) is what the base trade LOSES at its stop, as before.\nProfit: it is what the base trade WINS at the final TP (Final Exit); the stop-out loss follows from it, e.g. $50 with the final TP at 0.1R -> the trade risks about $500 plus the costs (with a $2.50 gold stop $546) and wins $50. Every loss-recovery rule then goes for its amounts as wins at the final TP: Recover all losses on the next trade wins all the losses plus the base win, Recover losses over N trades wins 1/N of them on each trade, % of losses that %, Step-up adds the step to the win, Rule C wins the carried losses / split, Oscar's Grind ends a cycle at +1 base win; Exact at final TP and the Crooks rules already size this way. Rules that multiply the base (Martingale, Fibonacci, D'Alembert ...) multiply the base trade.\nThe hard cap, the limits of Crooks F / G / H / J / K and the profit ladder stay on the loss at the stop. Fixed lots: the base trade stays the lots. With partial profits a full win brings a little less (the parts closed at the earlier TPs). Same as the MT5 EA.")
+baseRiskIn = input.float(50.0, "Base Risk Per Trade ($)", minval = 0.01, step = 5.0, group = GRP_R, tooltip = "Fixed $ risk: every base trade risks this amount, whatever the stop size: quantity = risk / (stop distance x point value + costs per unit), converted to the account currency.\nWith Base And Recovery Amounts Are = Profit: the amount the base trade wins at the final TP (it risks this / the final TP's R).")
+baseLot    = input.float(0.01, "Base Lots (Fixed lots)", minval = 0.000001, step = 0.01, group = GRP_R, tooltip = "Fixed lots: the base trade's size in lots (units per lot: Lot Size below; gold 0.01 lot = 1 oz). Rounded like every size (Lot Step, Lot Rounding).")
+eqPct      = input.float(1.0, "Risk % Of Equity (% of equity at risk)", minval = 0.01, step = 0.1, group = GRP_R, tooltip = "% of equity at risk: the base trade loses this % of the equity at its stop. Also used by the loss recovery rule % of equity.")
+var float baseRisk = sizeBy == SB_PROFIT ? baseRiskIn / exitR : baseRiskIn    // the base risk ($) of the trade being sized, set by the Position Size when a setup comes (Fixed $ risk: always the input; v5.0 Profit: / the final TP R)
+CAP_CLAMP = "Clamp risk to the cap"
+CAP_STOP  = "Stop trading"
+CAP_RESET = "Start again from the base risk"
+capOn      = input.bool(false, "Hard Cap: Max Loss Per Trade ($)", inline = "cap", group = GRP_R, tooltip = "No trade may risk more than this amount (the stop-out loss incl. commission and spread). Applies to every loss-recovery mode.")
+hardCap    = input.float(250.0, "", minval = 0.01, step = 50.0, inline = "cap", group = GRP_R)
+capAction  = input.string(CAP_RESET, "If The Risk Would Exceed The Cap", options = [CAP_CLAMP, CAP_STOP, CAP_RESET], group = GRP_R, tooltip = "Clamp: trade at the cap.\nStop trading: take no more trades for the rest of the backtest (with the monthly restart on: until the 1st of the next month).\nStart again: forget the carried losses / losing run and trade at the base risk.")
+LOT_AUTO = "Auto (by ticker)"
+LOT_FIX  = "Broker fixed (units below)"
+lotMode    = input.string(LOT_AUTO, "Lot Size", options = [LOT_AUTO, LOT_FIX], inline = "lot", group = GRP_R, tooltip = "Auto: forex 100,000 units · gold 100 oz · silver 5,000 oz · platinum/palladium 100 oz · crypto 1 coin · oil CFDs (USOIL, UKOIL, WTI, BRENT, XTI, XBR) 1,000 bbl · natural gas CFDs (NATGAS, XNG, NGAS) 10,000 MMBtu · any futures contract (CL, NG, GC, MCX CRUDEOIL, ...) 1 contract · indices, stocks, others 1.\nBroker fixed: every symbol uses the units entered here (e.g. 100).\nLots only affect the lot display, the lot step and the per-lot commission; the $ risk sizing is the same either way.")
+unitsLot   = input.float(100.0, "", minval = 0.000001, inline = "lot", group = GRP_R)
+leverage   = input.float(100.0, "Leverage (1:x, 0 = unlimited)", minval = 0.0, step = 10.0, group = GRP_R, tooltip = "Position value (quantity x price) may not exceed equity x leverage. If the risk-based size is larger, it is reduced to fit, as your broker would. 0 = no limit.")
+lotStep    = input.float(0.0, "Lot Step (0 = auto)", minval = 0.0, step = 0.01, group = GRP_R, tooltip = "Position size is rounded to this many lots (see Lot Rounding). 0 = auto: futures 1 contract, everything else 0.01 lot.")
+SMALL_FRAC = "Fractional size (backtest only)"
+SMALL_MIN  = "Trade minimum size (risks more)"
+SMALL_SKIP = "Skip the trade"
+RND_DOWN   = "Down (never risks more)"
+RND_NEAR   = "To the nearest lot step"
+lotRound   = input.string(RND_DOWN, "Lot Rounding", options = [RND_DOWN, RND_NEAR], group = GRP_R, tooltip = "Down: the size is rounded down to the lot step, so a trade never risks more than planned.\nTo the nearest lot step: like most brokers' lot boxes, e.g. 0.125 lot -> 0.13, 0.124 -> 0.12 (risks a little more or less). It rounds up only while the stop-out loss stays inside the hard cap and the leverage limit. The MT5 EA has the same setting (default: down, like here).")
+smallMode  = input.string(SMALL_MIN, "If Size Is Below 1 Lot Step", options = [SMALL_FRAC, SMALL_MIN, SMALL_SKIP], group = GRP_R, tooltip = "When the risk-based size rounds below one lot step (e.g. $50 risk on COMEX gold futures, where 1 contract with a $7 stop risks $700):\nFractional: trade the exact fractional size so the backtest keeps the $ risk (not possible with a real broker).\nMinimum size: trade 1 lot step and risk more; skipped if that breaks the hard cap.\nSkip: no trade.")
+
+GRP_C = "SPREAD AND COMMISSION (strategy only)"
+spreadIn  = input.float(0.0, "Spread (price)", minval = 0.0, step = 0.01, group = GRP_C, tooltip = "In PRICE units: gold 0.16 = 16 cents, EURUSD 0.00010 = 1 pip. Counted as a cost (in the $ risk sizing and in the Properties commission shown in the table). Orders are placed at the chart's levels, so the trades stay identical to the engine's signal trades.")
+commLot   = input.float(0.0, "Commission ($ per lot, round trip)", minval = 0.0, step = 0.5, group = GRP_C, tooltip = "Used in the sizing, the earn-back and the value to enter in Settings -> Properties -> Commission (cash per contract), which is what TradingView actually charges.")
+earnBack  = input.bool(false, "Extend Targets To Earn Back Commission + Spread", group = GRP_C, tooltip = "The strategy's targets are pushed further by the round-trip costs, so a target hit nets its full R. The engine's signal targets are not moved, so with this ON the strategy can exit later than the engine (and skip its next signal while it is still in the trade).")
+
+GRP_K = "STREAKS AND PAUSES (strategy only)"
+lStopOn   = input.bool(false, "Stop For The Day After N Losses In A Row", inline = "ls", group = GRP_K)
+lStopN    = input.int(23, "", minval = 1, inline = "ls", group = GRP_K)
+wStopOn   = input.bool(false, "Stop For The Day After N Wins In A Row", inline = "ws", group = GRP_K)
+wStopN    = input.int(3, "", minval = 1, inline = "ws", group = GRP_K)
+pauseOn   = input.bool(false, "Pause After N Losses In A Row · For Days", inline = "ps", group = GRP_K)
+pauseN    = input.int(3, "", minval = 1, inline = "ps", group = GRP_K)
+pauseDays = input.int(1, "", minval = 1, maxval = 3, inline = "ps", group = GRP_K, tooltip = "Stops trading for the rest of today plus this many full trading days, then the streak count restarts.")
+
+GRP_ML = "MONTHLY PROFIT LOCK (strategy only)"
+mLockOn  = input.bool(false, "Stop For The Month Once It Is Up ($)", inline = "ml", group = GRP_ML)
+mLockAmt = input.float(150.0, "", minval = 0.01, step = 10.0, inline = "ml", group = GRP_ML, tooltip = "When this calendar month's closed profit (costs included; time zone of DAYS AND HOURS) reaches this amount, no new trades until the 1st of next month. A trade already open runs to its exit.\nGold research (workbook Gold_No_Losing_Month): +$50 to +$250 worked with the right settings, +$500 was too ambitious.")
+pLockOn  = input.bool(false, "Lock Profit Once The Month Is Up ($) · Lock %", inline = "pl", group = GRP_ML)
+pLockAt  = input.float(500.0, "", minval = 0.01, step = 50.0, inline = "pl", group = GRP_ML)
+pLockPct = input.float(20.0, "", minval = 1.0, maxval = 100.0, step = 5.0, inline = "pl", group = GRP_ML, tooltip = "When this month's closed profit reaches the amount, this % of the month's highest closed profit is locked, e.g. up $500 with 20% -> $100 locked; the locked part rises with every new high (up $800 -> $160). If the month's closed profit falls back to the locked level, no new trades until the 1st of next month. It is checked when a trade closes, so one big losing trade can still end below the locked level.")
+mRestart = input.bool(false, "Restart The Loss Recovery On The 1st Of Each Month", group = GRP_ML, tooltip = "On the 1st of each month (time zone of DAYS AND HOURS) the loss recovery starts again from the base risk, like the hard cap's Start again: the loss to win back, the losing runs, the Labouchere list, Rule C's carried losses and the Crooks C rule state (incl. a skip pause) are forgotten. With a trade or entry order of the old month still open, right after it closes.\nThe gold research tested every month this way (a fresh start on the 1st). v4.8: it also restarts the profit ladder (its best profit and the closed profit count from the restart), the Crooks J drawdown, the Rule C split steps and a hard-cap Stop trading, so every month starts like a new account (the same as in the MT5 EA and the monthly tests).")
+
+GRP_X = "FORCE-CLOSE, WEEKEND AND NEWS (strategy only)"
+fcOn      = input.bool(false, "Force-Close Open Trades At (hour : minute)", inline = "fc", group = GRP_X)
+fcHour    = input.int(23, "", minval = 0, maxval = 23, inline = "fc", group = GRP_X)
+fcMin     = input.int(55, "", minval = 0, maxval = 59, inline = "fc", group = GRP_X, tooltip = "Every day at this time (time zone in DAYS AND HOURS) any open trade is closed at market and a working entry is cancelled.")
+weekendOn = input.bool(false, "Close Open Trades When Saturday Starts", group = GRP_X, tooltip = "To stop NEW setups on Saturday/Sunday untick those days in DAYS AND HOURS (no new setups are armed on them).")
+newsPre   = input.int(60, "No New Trades Before News (minutes)", minval = 0, group = GRP_X, tooltip = "For every news window that is on: no new trades from this many minutes before it starts until it ends. Any open trade is closed and any working entry cancelled when the window starts.")
+dNewsOn   = input.bool(false, "Daily News Window", inline = "dn", group = GRP_X)
+dNewsSess = input.session("1745-1815", "", inline = "dn", group = GRP_X, tooltip = "Repeats every day in the time zone of DAYS AND HOURS, set as it is in New York summer time (e.g. US data at 8:30 New York = 18:00 IST). The option below keeps it at the same New York time in winter.")
+dnAuto    = input.bool(true, "Daily News Window Follows New York Time", group = GRP_X, tooltip = "On (default): the daily window keeps the same New York time all year. Set it as it is in New York summer time; while New York is on winter time (first Sunday of November to second Sunday of March) it moves 1 hour later in IST (18:00-19:00 -> 19:00-20:00). It works for any time zone in DAYS AND HOURS: the window moves by the change in the gap between that zone and New York (London: only in the weeks when the two switch on different dates).\nOff: the window stays at the same time in your time zone all year.")
+n1On   = input.bool(false, "News 1 (start · minutes)", inline = "n1", group = GRP_X)
+n1T   = input.time(timestamp("2026-01-01T18:00:00"), "", inline = "n1", group = GRP_X)
+n1Dur = input.int(60, "", minval = 1, inline = "n1", group = GRP_X)
+n2On   = input.bool(false, "News 2 (start · minutes)", inline = "n2", group = GRP_X)
+n2T   = input.time(timestamp("2026-01-01T18:00:00"), "", inline = "n2", group = GRP_X)
+n2Dur = input.int(60, "", minval = 1, inline = "n2", group = GRP_X)
+n3On   = input.bool(false, "News 3 (start · minutes)", inline = "n3", group = GRP_X)
+n3T   = input.time(timestamp("2026-01-01T18:00:00"), "", inline = "n3", group = GRP_X)
+n3Dur = input.int(60, "", minval = 1, inline = "n3", group = GRP_X)
+n4On   = input.bool(false, "News 4 (start · minutes)", inline = "n4", group = GRP_X)
+n4T   = input.time(timestamp("2026-01-01T18:00:00"), "", inline = "n4", group = GRP_X)
+n4Dur = input.int(60, "", minval = 1, inline = "n4", group = GRP_X)
+n5On   = input.bool(false, "News 5 (start · minutes)", inline = "n5", group = GRP_X)
+n5T   = input.time(timestamp("2026-01-01T18:00:00"), "", inline = "n5", group = GRP_X)
+n5Dur = input.int(60, "", minval = 1, inline = "n5", group = GRP_X, tooltip = "One-off news events: pick the date and start time and the length in minutes.")
+
+
+GRP_L = "LOSS RECOVERY (strategy only)"
+L_OFF   = "Off"
+L_ALL   = "Recover all losses on the next trade"
+L_SPLIT = "Recover losses over N trades"
+L_PART  = "Recover a % of losses per trade"
+L_MART  = "Martingale (multiply after each loss)"
+L_EXACT = "Exact recovery at final TP"
+L_STEP  = "Step-up (+$ per loss in a row)"
+L_FIB   = "Fibonacci (1,1,2,3,5... x base)"
+L_DALE  = "D'Alembert (+1 unit per loss, -1 per win)"
+L_C     = "Rule C: carry the losses"
+L_CS    = "Rule C split: carry losses + base grows with profit"
+L_LAB   = "Labouchere (cancellation 1-2-3)"
+L_GMART = "Grand Martingale (x mult + 1 base per loss)"
+L_PAR   = "Paroli (double after wins, reset after N)"
+L_RDALE = "Reverse D'Alembert (+1 unit per win, -1 per loss)"
+L_DELAY = "Delayed recovery (after N losses, over N trades)"
+L_EQPCT = "% of equity"
+L_OSC   = "Oscar's Grind (+1 unit per win until +1 base)"
+L_CRA   = "Crooks A (base, base, then recovery every 2nd trade)"
+L_CRB   = "Crooks B (Crooks A with the loss split over N trades)"
+L_CRC   = "Crooks C (base until a win, then one recovery trade)"
+L_CRD   = "Crooks D (base, base, recovery: every 3rd trade)"
+L_CRE   = "Crooks E (Crooks C, 0.01 lot while waiting for a win)"
+L_CRF   = "Crooks F (Crooks C, recovery at most K x base)"
+L_CRG   = "Crooks G (Crooks C, loss to win back at most X x base)"
+L_CRH   = "Crooks H (Crooks C, recovery at most % of equity)"
+L_CRI   = "Crooks I (Crooks E + recovery at most K x base)"
+L_CRJ   = "Crooks J (Crooks C, recovery shrinks in a drawdown)"
+L_CRK   = "Crooks K (Crooks J above the start, careful size below it)"
+L_CRL   = "Crooks L (0.01 lot until a win, the loss split by the drawdown)"
+L_CRX   = "Crooks X (Crooks E, the loss = the gap to the start / the next step)"
+L_KELLY = "Kelly (learned from the last trades)"
+L_1326  = "1-3-2-6 (after each win)"
+L_EQF   = "Equity-curve filter"
+L_DDCUT = "Drawdown cut"
+L_COOL  = "Cooling-off after losses in a row"
+L_C1    = "Combo 1: Paroli up / brake down"
+L_C2    = "Combo 2: 1-3-2-6 up / small lot down"
+L_C3    = "Combo 3: % of equity + equity-curve filter"
+L_C4    = "Combo 4: Kelly + brake"
+L_C5    = "Combo 5: profit-paid recovery + brake"
+L_PZ    = "0.01 lot after a loss, base after a win"
+recMode  = input.string(L_OFF, "Loss Recovery", options = [L_OFF, L_ALL, L_SPLIT, L_PART, L_MART, L_EXACT, L_STEP, L_FIB, L_DALE, L_C, L_CS, L_LAB, L_GMART, L_PAR, L_RDALE, L_DELAY, L_EQPCT, L_OSC, L_CRA, L_CRB, L_CRC, L_CRD, L_CRE, L_CRF, L_CRG, L_CRH, L_CRI, L_CRJ, L_CRK, L_CRL, L_CRX, L_KELLY, L_1326, L_EQF, L_DDCUT, L_COOL, L_C1, L_C2, L_C3, L_C4, L_C5, L_PZ], group = GRP_L, tooltip = "0.01 lot after a loss, base after a win: every trade the base; after a losing trade the lot of Lot While Waiting For A Win (0.01) until a trade wins, then the base again (the loss is not won back).\nAll: next risk = base + every unrecovered $ lost (e.g. $50 lost twice -> next trade risks $150).\nOver N trades: base + losses / N.\n% of losses: base + that % of the losses.\nMartingale: base x multiplier ^ losses in a row.\nExact at final TP: base + losses / final target R, so a final-target win repays the losses plus a normal win (risks less than 'All').\nStep-up: base + step $ x losses in a row.\nFibonacci: base x 1, 1, 2, 3, 5, 8... by losses in a row.\nD'Alembert: base x units; +1 unit after a loss, -1 after a win (minimum 1).\nRule C: carried = how far closed-trade equity is below its last high (updated once per candle from that candle's closed P&L incl. commission); next risk = max(base, carried / split).\nRule C split: as Rule C, but the base steps up with total profit: 200 -> 200/3, 500 -> 500/5, 1000 -> 1000/8, then every +500 adds one part (1500/9, 2000/10 ...); base = max(base risk, min(step base, hard cap)).\nLabouchere: units list 1-2-3; risk = base x (first + last); a loss adds that sum to the list, a win removes both ends; empty list starts again.\nGrand Martingale: base x mult ^ losses + base x losses.\nParoli: base x 2 ^ wins in a row, back to base after N wins or any loss.\nReverse D'Alembert: +1 unit after a win, -1 after a loss (minimum 1).\nDelayed recovery: base until N losses in a row, then base + losses / N trades.\n% of equity: risk this % of current equity.\nOscar's Grind: units +1 after each win (never more than needed to finish +1 base for the cycle), unchanged after a loss; the cycle ends at +1 base profit.\nCrooks A: trades 1 and 2 of a cycle risk the base; from trade 3 every other trade (3, 5, 7 ...) is a recovery trade risking max(base, loss to win back / final target R), e.g. $250 with TP4 (2R) as the final target -> $125; the trades between risk the base. Losses add to the loss to win back, wins reduce it; a winning recovery trade starts a new cycle.\nCrooks B: as Crooks A, but the recovery trade risks max(base, loss / split / final target R) (split = the Rule C split setting) and a new cycle starts only when the whole loss is won back.\nCrooks C: every trade risks the base until a trade wins; the trade right after a win is a recovery trade (sized like Crooks A) while a loss is still owed. A losing recovery trade -> base trades again until the next win. A new cycle starts only when the whole loss is won back: a recovery trade that wins but leaves part of the loss (leverage limit, hard cap, costs) is followed by another recovery trade for the rest.\nCrooks D: like Crooks A, but two base trades between recovery trades: base, base, recovery, base, base, recovery (trades 3, 6, 9 ...).\nCrooks E - J = Crooks C with one change (all Crooks C settings apply):\nE: while waiting for a win, 0.01 lot (or the normal size if smaller).\nF: a recovery trade risks at most K x base.\nG: the loss to win back is at most X x base; the rest is accepted.\nH: a recovery trade risks at most a % of the equity.\nI: E + the F limit.\nJ: the recovery trade shrinks with the drawdown.\nK: Crooks J (and the profit ladder) while the closed profit is at or above the start (the monthly restart, if on, makes each month a new start); below it the trade after a win uses the careful size (lots, $ or % of base) and the trades after a loss the Crooks E / I lot.\nL: after a loss the Crooks E / I lot until a win; then the loss is won back in parts set by the drawdown when the loss is booked: below the start 1 part per 2x base from the start (at most 6), above the start 1 part per 5x base below the best (at most 3); at a new best the base grows by 10% of the profit (at most 4x). All settings below.\nX: Crooks E (0.01 lot after a loss until a win), but the loss to win back is taken from the balance: below the start it is the gap to the start; above it, the gap to the next step (every $1,000 above the start by default) up to the best balance; won back over N trades (Crooks C: Win The Loss Back Over N Wins); each new step starts N trades again.\nMoney rules (Money Rules settings below): Kelly: risk = Kelly fraction x the Kelly size learned from the last trades (the small lot when the trades show no edge). 1-3-2-6: base x 1, 3, 2, 6 after each win, back to 1 after a loss. Equity-curve filter: base, a smaller size while the closed balance is under its average. Drawdown cut: base, half from 10% below the best balance, a quarter from 20%. Cooling-off: base; after 2 losses in a row the next 3 signals are skipped. Combo 1: Paroli at or above the start, a brake below it. Combo 2: 1-3-2-6 at or above the start, the small lot below. Combo 3: 1.5% of equity, a quarter under the balance average. Combo 4: quarter Kelly, half from 10% below the best. Combo 5: Over N recovery paid only from the profit above the start, a brake below. The combos never risk more than 3% of the equity on a trade.\nLosses stay in the pool until profits pay them back, then sizing returns to the base risk. Use the Hard Cap to limit it. With Base And Recovery Amounts Are = Profit every amount above is a win at the final TP.")
+recN     = input.int(3, "N Trades (Over N)", minval = 1, group = GRP_L)
+recPct   = input.float(50.0, "% Of Losses (% mode)", minval = 1.0, maxval = 100.0, step = 5.0, group = GRP_L)
+recMult  = input.float(2.0, "Multiplier (Martingale)", minval = 1.0, step = 0.25, group = GRP_L)
+recStep  = input.float(25.0, "Step $ (Step-up)", minval = 0.0, step = 5.0, group = GRP_L)
+cSplit   = input.int(2, "Split The Loss Over This Many Trades (Rule C, Crooks B)", minval = 1, group = GRP_L, tooltip = "1 = win it all back in one trade.")
+crkT1On  = input.bool(false, "Crooks At Exit TP1: Bank The Loss At TP1, Rest To TP2", group = GRP_L, tooltip = "Only with Crooks A / B / C / D, Final Exit At TP1 (any Final Exit with Crooks TP1 Rule: Works With Any Final Exit), and only on the recovery trades (A / B: 3, 5, 7 ...; C: the trade after a win; D: 3, 6, 9 ...). The position is made bigger: the part set in Crooks TP1 Rule: % Closed At TP1 (default 50, half) closes at TP1 and alone banks the whole recovery amount, then the stop of the rest moves to the entry and the rest closes at TP2. Where the stop sits before TP1 is set by Crooks TP1 Rule: Stop Before TP1 (default Normal stop; Tight: % x TP1 minus the costs from the entry, 0.3R with half and TP1 = 0.6R, so a stop-out loses exactly the recovery amount). Costs too big for that stop (above TP1 / 3 with half) -> that trade uses the normal Crooks size. While the rest runs on, new signals are skipped.\nGold 2021-2026: the tight stop is hit on most of these trades; see the workbook before using it.")
+T1S_TIGHT = "Tight: TP1 / 2 (a stop-out loses the amount)"
+T1S_K45   = "0.45R"
+T1S_K60   = "0.6R"
+T1S_FULL  = "Normal stop"
+T1S_FILL  = "Normal stop on the entry candle, then tight"
+T1S_PT    = "Normal stop, tight after a candle closes in profit"
+T1S_PBE   = "Normal stop, breakeven after a candle closes in profit"
+crkT1Stop = input.string(T1S_FULL, "Crooks TP1 Rule: Stop Before TP1", options = [T1S_TIGHT, T1S_K45, T1S_K60, T1S_FULL, T1S_FILL, T1S_PT, T1S_PBE], group = GRP_L, tooltip = "Only for the Crooks At Exit TP1 trades. The size never changes (the part closed at TP1 banks the whole recovery amount); only the stop before TP1 does. After TP1 the rest's stop is always the entry.\nTight: % Closed At TP1 x TP1 minus the costs from the entry (TP1 / 2 with half), a stop-out loses the amount (1x).\n0.45R / 0.6R: fixed distances; with half and TP1 = 0.6R about 1.6x / 2.1x the amount at the stop (less than 1x when tighter than the tight stop).\nNormal stop: the 1.8 ATR (or half) stop, about 3.5x the amount with half at TP1 (about 1 / (% x TP1) times).\nNormal stop on the entry candle, then tight: tight from the candle after the fill.\nTight / breakeven after a candle closes in profit: the normal stop until a candle closes beyond the entry, then the tight stop / the entry.\nThe moves act from the next candle. The hard cap limits the loss at the first stop, so with a wider stop the amount per trade is smaller.\nGold 2021-2026, 14 exit-TP1 settings, average per recovery trade: Normal stop -0.06x, plain (checkbox off) -0.07x, the others -0.14x to -0.17x (research workbook).")
+crkT1Pct  = input.float(50.0, "Crooks TP1 Rule: % Closed At TP1", minval = 10.0, maxval = 90.0, step = 5.0, group = GRP_L, tooltip = "Only for the Crooks TP1-rule trades. This share of the position closes at TP1 and alone banks the whole recovery amount; the rest's stop moves to the entry and it runs to TP2.\nThe position risks 1 / (% x TP1) times the amount (no costs): 50% with TP1 = 0.6R -> 3.33x (the 'owed / 0.3' size), 30% -> 5.6x, 70% -> 2.4x. With the tight stop a stop-out loses exactly the amount; with the normal stop it loses that many times the amount, and a win at TP2 brings the amount plus (100 - %) / % x TP2 / TP1 times it (50%, TP2 = 1R: +1.67x).\nCosts: the TP1 part banks the amount after its own costs; when the rest then closes at the entry, its costs leave a little of the amount unpaid (with costs of 2% of the stop distance about 3% of it at 50%, about 30% at 10%). Crooks B and C win that back on the next recovery trade, A and D drop it.")
+crkT1Any  = input.bool(false, "Crooks TP1 Rule: Works With Any Final Exit", group = GRP_L, tooltip = "Off (default): the TP1 rule acts only with Final Exit At TP1.\nOn: it acts on the recovery trades whatever the Final Exit is: the part closes at TP1, the rest runs to TP2 with its stop at the entry after TP1 (with Final Exit TP3 / TP4 too, the rest closes at TP2). The other trades keep the normal exits. The stop moves (When TP1 / TP2 / TP3 Hits, Move Stop) and the partial profits do not apply to the TP1-rule trades.\nHalf at TP1 and the rest at TP2 with the normal stop: tick Crooks At Exit TP1, Stop Before TP1 = Normal stop, % Closed At TP1 = 50 and this.")
+crkCnOn   = input.bool(false, "Crooks C: Win The Loss Back Over N Wins", inline = "ccn", group = GRP_L)
+crkCn     = input.int(1, "", minval = 1, inline = "ccn", group = GRP_L, tooltip = "Crooks C and E - J. 1 = the trade after a win wins back the whole loss (the normal Crooks C).\n2 = it wins back half; if it wins, the next trade wins back the rest. 3 = one third, then the next third, then the rest.\nA loss at any point: back to base trades until the next win, then the N parts start again from the new loss.")
+CPS_RECALC = "Recalculate after each win"
+CPS_FIXED  = "Fixed when recovery starts"
+crkPart   = input.string(CPS_RECALC, "Crooks C: Recovery Part Size", options = [CPS_RECALC, CPS_FIXED], group = GRP_L, tooltip = "Crooks C and E - X with Win The Loss Back Over N Wins. Recalculate after each win: every recovery trade goes for what is still owed / the parts left (a win that brings back more or less changes the next part). Fixed when recovery starts: at the first win the part is set (owed / N) and every recovery trade goes for that same amount; after the last part, a leftover smaller than the base amount is forgotten (base trades), a bigger one gets one more trade for exactly what is left. A loss on the way: 0.01 lot / base until a win, then new parts from everything owed.")
+CPR_OFF    = "Off (Crooks C as now)"
+CPR_FORGET = "Forget the loss"
+CPR_PCT    = "Go for a % of the loss, forget it after N"
+CPR_WAIT   = "Wait for M wins in a row, then a loss and a win"
+CPR_SKIP   = "Skip D trading days"
+crkPr     = input.string(CPR_OFF, "Crooks C: After N Losing Recovery Trades In A Row", options = [CPR_OFF, CPR_FORGET, CPR_PCT, CPR_WAIT, CPR_SKIP], group = GRP_L, tooltip = "Crooks C and E - J. What happens after N recovery trades in a row have lost (recovery trades that lost with no winning recovery trade between them; base trades between them do not break the count). N, the % and M / D are set below.\nForget the loss: a new cycle starts at the base risk (the money lost stays lost; it is just no longer chased).\nGo for a % of the loss: every recovery trade goes for that % of the loss; when it wins, the rest is forgotten; after N losing recovery trades the loss is forgotten.\nWait for M wins in a row: every trade risks the base until M trades win in a row; then, after the next loss and the win after it, the trade after that win is the recovery trade (the loss is kept).\nSkip D trading days: no new trades for the rest of that day and D more trading days, then Crooks C goes on.\nGold 2021-2026, 19 strategies profitable at fixed $50, no hard cap: as now +$225k, but the account blew in about 20% of shuffled trade orders; forget after 2 / 3: +$100k / +$108k, worst fall 26% / 27%, never blown; 50% + forget after 2: +$93k, worst fall 20%; wait for 2 wins after 2: +$182k, worst fall 95%, blown in 14%; skip 3 days after 2: +$176k keeping the loss (blown in 18%), +$89k forgetting it (worst fall 32%, never blown).")
+crkPrN    = input.int(2, "Crooks C Rule: N Losing Recovery Trades In A Row", minval = 1, group = GRP_L, tooltip = "For every rule above: how many recovery trades in a row must lose before the rule acts.")
+crkPrPct  = input.float(50.0, "Crooks C Rule: % Of The Loss Per Recovery Trade", minval = 10.0, maxval = 100.0, step = 5.0, group = GRP_L, tooltip = "Only for 'Go for a % of the loss'. Each recovery trade goes for this % of the loss to win back (with Crooks C over N wins: of each part); when its last part wins, the rest is forgotten and a new cycle starts.")
+crkPrM    = input.int(2, "Crooks C Rule: M Wins In A Row To Wait For", minval = 1, group = GRP_L, tooltip = "Only for 'Wait for M wins in a row'. After N losing recovery trades every trade risks the base until this many trades win in a row; then, after the next loss and the win after it, the trade after that win is the recovery trade.")
+crkPrD    = input.int(4, "Crooks C Rule: D Trading Days To Skip", minval = 1, group = GRP_L, tooltip = "Only for 'Skip D trading days'. No new trades for the rest of the day on which the N-th losing recovery trade closed, plus this many trading days (time zone of DAYS AND HOURS). Trading days: the ticked days when Trade Only On The Ticked Days is on, Monday to Friday when it is off.\nExample: Tue / Wed / Thu ticked, D = 3, the trade closes on a Tuesday: the rest of Tuesday, Wednesday, Thursday and next Tuesday are skipped; trading starts again next Wednesday.")
+crkPrForget = input.bool(false, "Crooks C Rule: Forget The Loss After The Skipped Days", group = GRP_L, tooltip = "Only for 'Skip D trading days'. Off: the loss is kept and Crooks C goes on after the pause (the trade after the next win is a recovery trade). On: the loss is forgotten; a new cycle starts at the base risk.")
+crkELot   = input.float(0.01, "Crooks E / I: Lot While Waiting For A Win", minval = 0.0001, step = 0.01, group = GRP_L, tooltip = "Crooks E, I, L and X (and Crooks K below the start), and 0.01 lot after a loss. While a loss is owed, every trade that is not the recovery trade uses this many lots (rounded up to the lot step, at least one step), or the normal size if that is smaller. Gold: 0.01 lot = 1 oz.")
+crkFK     = input.float(3.0, "Crooks F / I: Recovery Trade At Most x Base", minval = 1.0, step = 0.5, group = GRP_L, tooltip = "Crooks F and I only. The most a recovery trade may lose at its stop, in base risks (3 = $150 with a $50 base). A bigger loss to win back is won back over the next wins: after each win the next trade is a recovery trade again.")
+crkGX     = input.float(10.0, "Crooks G: Loss To Win Back At Most x Base", minval = 0.5, step = 1.0, group = GRP_L, tooltip = "Crooks G only. The loss to win back is never more than this many base risks (10 = $500 with a $50 base); anything above is accepted as lost.")
+crkHPct   = input.float(1.0, "Crooks H: Recovery Trade At Most % Of Equity", minval = 0.1, step = 0.1, group = GRP_L, tooltip = "Crooks H only. The most a recovery trade may lose at its stop, in % of the equity (never less than the base risk).")
+LAD_OFF   = "Off"
+LAD_LOW   = "Low (keeps 80% of the best profit, base up to 2x)"
+LAD_MED   = "Medium (keeps 70%, base up to 3x)"
+LAD_HIGH  = "High (keeps 60%, base up to 5x)"
+LAD_XH    = "Extra high (keeps 50%, base up to 8x)"
+LAD_MAX   = "Max (keeps 40%, base up to 12x)"
+ladMode   = input.string(LAD_OFF, "Profit Ladder (Crooks F-J): Risk Appetite", options = [LAD_OFF, LAD_LOW, LAD_MED, LAD_HIGH, LAD_XH, LAD_MAX], group = GRP_L, tooltip = "Crooks F, G, H, I, J and K only. Until the closed profit first reaches the profit target, the rule trades as usual. Then the trades grow with the profit above a lock (the share of the best profit that is kept), and the extra risk is paid only from that profit: a trade never risks less than the plain rule, and never more than the plain rule plus a share of that profit. If the profit falls back to the start, every trade is the Crooks E / I lot (0.01) until it is in profit again (Crooks K: its careful size below the start instead).\nLow keeps 80% of the best profit and lets the base grow to 2x; Medium 70% / 3x; High 60% / 5x; Extra high 50% / 8x; Max 40% / 12x.")
+ladT      = input.float(1000.0, "Profit Ladder: Profit Target Before The Risk Goes Up ($)", minval = 1.0, step = 100.0, group = GRP_L, tooltip = "The closed profit of the strategy that switches the profit ladder on. In the gold tests $1,000 worked better than $500: a $500 profit is gone in a normal losing run, so the 0.01-lot guard would act too often.")
+crkJX     = input.float(20.0, "Crooks J: Drawdown (x Base) Where Recovery Ends", minval = 1.0, step = 1.0, group = GRP_L, tooltip = "Crooks J and K (K above the start). A recovery trade's risk is multiplied by 1 - drawdown / (this x base), never below the base risk. Drawdown = the highest closed profit minus the closed profit now. 20 = with a $50 base, at a $500 drawdown a recovery trade risks half; at $1,000 only the base.")
+CK_LOTS = "Lots"
+CK_USD  = "Fixed $"
+CK_PCT  = "% of base"
+ckMode  = input.string(CK_LOTS, "Crooks K: Careful Size Below The Start", options = [CK_LOTS, CK_USD, CK_PCT], group = GRP_L, tooltip = "Crooks K only. While the closed profit is below the start (since the monthly restart, if it is on), the trade after a win uses this size and the trades after a loss the Crooks E / I lot until the next win; the TP1 rule is off there. At or above the start Crooks K is Crooks J (with the profit ladder if it is on; no 0.01-lot start guard).\nGold 2021-2026 ($10,000, $50 base, monthly restart): with 0.02-0.03 lot the worst month was about 3x smaller than with Crooks J, for 25-30% less profit.")
+ckLots  = input.float(0.02, "Crooks K: Careful Lots · $ · % Of Base", minval = 0.0001, step = 0.01, inline = "ck", group = GRP_L)
+ckUsd   = input.float(25.0, "", minval = 0.01, step = 5.0, inline = "ck", group = GRP_L)
+ckPct   = input.float(50.0, "", minval = 1.0, step = 5.0, inline = "ck", group = GRP_L, tooltip = "The careful size of the mode chosen above. Lots: rounded up to the lot step (at least one step). $: the risk, or with Base And Recovery Amounts Are = Profit the win at the final TP. %: of the base risk.")
+clZ1    = input.float(2.0, "Crooks L Below The Start: 1 Part Per x Base · Most Parts", minval = 0.1, step = 0.5, inline = "cl1", group = GRP_L)
+clZ1N   = input.int(6, "", minval = 1, inline = "cl1", group = GRP_L, tooltip = "Crooks L only. A loss booked while the closed profit is below the start (since the monthly restart, if on) is won back in parts: 1 part per this many base risks of drawdown from the start (2 with a $50 base: 1 part per $100), at most this many. Each winning recovery trade wins one part back; a loss sets the parts again.")
+clZ2    = input.float(5.0, "Crooks L Above The Start: 1 Part Per x Base Below The Best · Most Parts", minval = 0.1, step = 0.5, inline = "cl2", group = GRP_L)
+clZ2N   = input.int(3, "", minval = 1, inline = "cl2", group = GRP_L, tooltip = "Crooks L only. A loss booked while the closed profit is above the start but below its best: 1 part per this many base risks below the best, at most this many parts (it is profit at risk, so fewer parts).")
+clGrow  = input.float(10.0, "Crooks L At A New Best: Base + % Of The Profit · At Most x Base", minval = 0.0, step = 5.0, inline = "cl3", group = GRP_L)
+clGrowX = input.float(4.0, "", minval = 1.0, step = 0.5, inline = "cl3", group = GRP_L, tooltip = "Crooks L only. While the closed profit is at its best (a new high, and at the start), the base grows by this % of the profit (with Profit: the base win grows), at most this many times the base. 0 = no growth.")
+cxStep    = input.float(1000.0, "Crooks X: Step Above The Start ($)", minval = 0.01, step = 100.0, group = GRP_L, tooltip = "Crooks X only. Above the start the loss to win back is the gap up to the next level, every this many $ above the start (e.g. start $1,000, best $5,000, balance $1,100 -> win back $900 up to $2,000, then $1,000 up to $3,000 ...), never above the best. Below the start it is the whole gap to the start. Each is won back over N trades (Crooks C: Win The Loss Back Over N Wins).")
+CXL_CAP   = "Hard cap only"
+CXL_TRADE = "Per-trade limit ($)"
+cxLim     = input.string(CXL_CAP, "Crooks X: Limit Of A Recovery Trade", options = [CXL_CAP, CXL_TRADE], inline = "cx", group = GRP_L)
+cxLimUsd  = input.float(500.0, "", minval = 0.01, step = 50.0, inline = "cx", group = GRP_L, tooltip = "Crooks X only. Hard cap only: a recovery trade is limited by the Hard Cap (if on), like every rule. Per-trade limit: also, a recovery trade risks at most this $ (the loss at its stop; never less than the base); the rest is won back by the next trades.")
+crkPrAll  = input.bool(false, "Crooks C Rule: Count Every Day, Not Only The Trading Days", group = GRP_L, tooltip = "Only for 'Skip D trading days'. On: every day counts toward D, also days that are not ticked (e.g. Monday and Friday) and weekend days with candles.")
+GRP_MM    = "MONEY RULES (Kelly, 1-3-2-6, filters, Combos 1 - 5)"
+mmKFrac   = input.float(0.25, "Kelly: Fraction Of The Kelly Size", minval = 0.01, maxval = 1.0, step = 0.05, group = GRP_MM, tooltip = "Kelly and Combo 4. 0.25 = a quarter of the full Kelly size (the full size swings far too much).")
+mmKWin    = input.int(100, "Kelly: Learn From The Last N Trades", minval = 2, maxval = 200, group = GRP_MM)
+mmKMin    = input.int(30, "Kelly: Trades Before It Starts (The Base Until Then)", minval = 2, maxval = 200, group = GRP_MM)
+mmEqN     = input.int(20, "Equity Filter: Average Of The Last N Closed Balances", minval = 1, maxval = 200, group = GRP_MM, tooltip = "Equity-curve filter and Combo 3.")
+mmEqLow   = input.float(0.25, "Equity Filter: Size While Under The Average (x)", minval = 0.0, maxval = 1.0, step = 0.05, group = GRP_MM)
+mmDd1     = input.float(10.0, "Drawdown: Half Size From This % Below The Best", minval = 0.1, step = 1.0, group = GRP_MM, tooltip = "Drawdown cut and the brakes of the combos.")
+mmDd2     = input.float(20.0, "Drawdown: Quarter Size From This % Below The Best", minval = 0.1, step = 1.0, group = GRP_MM, tooltip = "Not below the half-size step.")
+mmCoolL   = input.int(2, "Cooling-Off: After This Many Losses In A Row", minval = 1, group = GRP_MM)
+mmCoolN   = input.int(3, "Cooling-Off: Skip This Many Signals", minval = 0, group = GRP_MM)
+mmCap     = input.float(3.0, "Combos: A Trade Risks At Most This % Of The Equity", minval = 0.01, step = 0.5, group = GRP_MM)
+mmC3Pct   = input.float(1.5, "Combo 3: % Of The Equity At Risk", minval = 0.01, step = 0.1, group = GRP_MM)
+mmC5Share = input.float(30.0, "Combo 5: Recovery Extra At Most This % Of The Profit", minval = 0.0, step = 5.0, group = GRP_MM)
+parN     = input.int(3, "Wins Before Reset (Paroli)", minval = 1, group = GRP_L)
+delayN   = input.int(2, "Losses Before Recovery Starts (Delayed)", minval = 1, group = GRP_L)
+
+GRP_D = "DISPLAY"
+showTable = input.bool(true, "Show Table", group = GRP_D)
+tablePos  = input.string("Top Right", "Position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group = GRP_D)
+tableTz   = input.string("Asia/Kolkata", "Date Timezone", options = ["Asia/Kolkata", "Exchange", "UTC", "America/New_York", "Europe/London", "Asia/Dubai", "Asia/Singapore"], group = GRP_D, tooltip = "Timezone used for the DATA RANGE dates.")
+
+// ═══════════════════════════════════════ ENGINE ═══════════════════════════════════════
+
+// >>> ENGINE BEGIN (the framework of Auction_Retest_Sniper_SMC_Strategy.pine)
+// The engine decides every setup, fill, stop move and exit from the chart's bars alone. The strategy only copies its decisions
+// into orders.
+
+// ── new day, ATR ──
+bool  newDay = timeframe.change("D")
+float atr    = ta.atr(atrLen)
+bool  warm   = bar_index >= 3 and not na(atr)
+
+// ── session counters (each leg's day) ──
+var int   dayFills   = 0
+var int   dayW       = 0
+var int   dayL       = 0
+var float dayR       = 0.0
+var float dayRiskR   = 0.0     // R counted toward the daily stop
+var int   lossDirBlk = 0       // direction of the last loss this session
+if newDay
+    dayFills   := 0
+    dayW       := 0
+    dayL       := 0
+    dayR       := 0.0
+    dayRiskR   := 0.0
+    lossDirBlk := 0
+
+// ── model state ── st: 0 scanning · 1 buy armed · -1 sell armed · 2 long active · -2 short active
+var int   st       = 0
+var int   armBar   = na
+var int   fillBar  = na
+var int   lastExit = na
+var int   lastFill = na      // fill bar and direction of the most recent trade (re-anchor)
+var int   lastDir  = 0
+var float lim      = na      // entry (unrounded, like the reference)
+var float stp      = na      // current stop
+var float stp0     = na      // initial stop
+var float trRisk   = na      // entry-to-initial-stop distance
+var float t1       = na
+var float t2       = na
+var float t3       = na
+var float t4       = na
+var float tF       = na      // final target (Final Exit At)
+var int   tpHit    = 0
+var string trTrig  = ""      // v4.9: the BE / salvage trigger that acted in the live trade ("be", "sv" or "")
+var bool  trHalf   = false   // the armed / live setup uses the half stop
+var bool  trGhost  = false   // skipped by an accuracy filter: runs invisibly, never shown or traded
+var string trSkip  = ""      // which filter skipped it
+var int   totW     = 0
+var int   totL     = 0
+var float totR     = 0.0
+var int   ghW      = 0       // results the skipped (invisible) trades would have had
+var int   ghL      = 0
+var float ghR      = 0.0
+var string lastRes = "—"
+var float bestPx   = na
+// events of this bar (shown setups / trades only)
+bool   evArm     = false
+bool   evArmL    = false
+bool   evFill    = false
+bool   evFillL   = false
+bool   evExit    = false
+bool   evWin     = false
+float  evRes     = na
+bool   evMove    = false
+bool   evTp      = false
+bool   evSalv    = false   // v4.9: the exit was at the entry, by the salvage target
+string evTrig    = ""      // v4.9: a BE / salvage trigger acted on this bar ("be" / "sv")
+string evCancel  = ""
+var bool trMkt = false       // v6.0: the setup enters at market
+var int  trSrc = 0           // v6.0: the setup's source: the zone timeframe index + 1 (1 = 5m ... 5 = chart)
+var int  curSlot = 0         // v6.0: the slot the engine and the execution run for (the grid leg)
+bool  gridOn  = gridIn
+
+// ══ STRONG ORDER BLOCK ENGINE: zones (0 = 5m, 1 = 15m, 2 = 1h, 3 = 4h, 4 = the chart's own timeframe), tap, displacement FVG, EMA filters ══
+int chartSec = timeframe.in_seconds(timeframe.period)
+f_zWin(int s) =>
+    math.max(1, int(math.round(winOb * s / chartSec)))
+f_zIdx(string s) =>
+    s == Z_5 ? 0 : s == Z_15 ? 1 : s == Z_60 ? 2 : s == Z_240 ? 3 : 4
+
+type Zn
+    int   dir
+    int   tfi
+    float top
+    float bot
+    int   tEnd
+    int   tap = -1
+    int   winEnd = 0
+    bool  c3w
+    box   bx
+
+var array<string> TFN  = array.from("5m", "15m", "1h", "4h", "chart")
+var array<int>    TSEC = array.from(300, 900, 3600, 14400, chartSec)
+var array<int>    WIN  = array.from(f_zWin(300), f_zWin(900), f_zWin(3600), f_zWin(14400), f_zWin(chartSec))
+var array<int>    LEG  = array.from(-1, -1, -1)            // the zone timeframe of each leg (slot), -1 = none
+var array<bool>   USE  = array.new<bool>(5, false)
+var array<bool>   FOE  = array.new<bool>(5, false)        // filters per zone timeframe: its slow EMA side · its EMA stack · chart slow EMA side
+var array<bool>   FST  = array.new<bool>(5, false)        // · candle 3 with the trade · max displacement (x ATR, 0 = off)
+var array<bool>   FEN  = array.new<bool>(5, false)
+var array<bool>   FC3  = array.new<bool>(5, false)
+var array<float>  FDM  = array.new<float>(5, 0.0)
+var string        legNote = ""
+if barstate.isfirst
+    if gridOn
+        array<bool> tick = array.from(g5, g15, g60, g240)
+        int n = 0
+        for k = 0 to 3
+            if tick.get(k) and TSEC.get(k) >= chartSec
+                if n < 3
+                    LEG.set(n, k)
+                    n += 1
+                else
+                    legNote := "at most 3 legs: " + TFN.get(k) + " is not traded"
+        if n == 0
+            legNote := "no ticked timeframe at or above the chart's"
+    else
+        int zi = f_zIdx(zoneTfIn)
+        if zi == 4 or TSEC.get(zi) >= chartSec
+            LEG.set(0, zi)
+        else
+            legNote := zoneTfIn + " zones need a chart of " + zoneTfIn + " or lower"
+    bool fRes = fltMode == F_RES
+    bool fCus = fltMode == F_CUS
+    for k = 0 to 4
+        int rk = k < 4 ? k : chartSec == 900 ? 1 : chartSec == 3600 ? 2 : chartSec == 14400 ? 3 : 0
+        FOE.set(k, fRes ? rk == 2 : fCus and cObE)
+        FST.set(k, fRes ? rk != 2 : fCus and cObStk)
+        FEN.set(k, fRes ? rk != 2 : fCus and cEnE)
+        FC3.set(k, fRes ? rk == 2 : fCus and cC3)
+        FDM.set(k, fRes ? (rk == 3 ? 0.0 : 1.6) : fCus ? cDispMx : 0.0)
+    for s = 0 to 2
+        if LEG.get(s) >= 0
+            USE.set(LEG.get(s), true)
+
+// the zone timeframes' candles, one CLOSED candle back: pattern (bull / bear), zone high / low / candle 1 time, candle 3 with the trade,
+// slow EMA, EMA stack, candle 3 open time (changes when a new candle of that timeframe starts)
+f_ob(int n1, int n2, int n3, int n4) =>
+    bool  bu = close[2] < open[2] and low[1] >= low[2] and high > high[1]
+    bool  be = close[2] > open[2] and high[1] <= high[2] and low < low[1]
+    float ea = ta.ema(close, n1)
+    float eb = ta.ema(close, n2)
+    float ec = ta.ema(close, n3)
+    float ed = ta.ema(close, n4)
+    int   sk = ea > eb and eb > ec and ec > ed ? 1 : ea < eb and eb < ec and ec < ed ? -1 : 0
+    [bu[1], be[1], high[3], low[3], time[3], close[1] > open[1], close[1] < open[1], ed[1], sk[1], time[1]]
+
+[bu0, be0, hi0, lo0, tc0, cu0, cd0, es0, sk0, tb0] = request.security(syminfo.tickerid, "5", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu1, be1, hi1, lo1, tc1, cu1, cd1, es1, sk1, tb1] = request.security(syminfo.tickerid, "15", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu2, be2, hi2, lo2, tc2, cu2, cd2, es2, sk2, tb2] = request.security(syminfo.tickerid, "60", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu3, be3, hi3, lo3, tc3, cu3, cd3, es3, sk3, tb3] = request.security(syminfo.tickerid, "240", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu4, be4, hi4, lo4, tc4, cu4, cd4, es4, sk4, tb4] = f_ob(eLen1, eLen2, eLen3, eLen4)
+
+f_isNew(int tb) =>
+    not na(tb) and (na(tb[1]) or tb != tb[1])
+bool nw0 = f_isNew(tb0)
+bool nw1 = f_isNew(tb1)
+bool nw2 = f_isNew(tb2)
+bool nw3 = f_isNew(tb3)
+bool nw4 = f_isNew(tb4)
+
+// the chart's displacement FVG on this bar (c1 = 2 bars back, c2 = 1 bar back, c3 = this bar)
+float enSlow = ta.ema(close, eLen4)
+float atrP   = atr[1]
+float rngB   = high[1] - low[1]
+bool  dispOk = rngB > 0 and math.abs(close[1] - open[1]) >= bodyMin / 100.0 * rngB and rngB >= dispMin * atrP
+bool  fvgUp  = dispOk and low > high[2] and close[1] > open[1]
+bool  fvgDn  = dispOk and high < low[2] and close[1] < open[1]
+plot(showEma ? enSlow : na, "Chart Slow EMA", color.new(#9598A1, 0), 1)
+
+var array<Zn> zns = array.new<Zn>()
+f_zEnd(Zn z) =>
+    if not na(z.bx)
+        if keepDone
+            z.bx.set_right(time)
+            z.bx.set_extend(extend.none)
+        else
+            z.bx.delete()
+f_zNew(int tfi, bool bu, bool be, float zh, float zl, int t1c, int tb, bool cu, bool cd) =>
+    if USE.get(tfi) and (bu or be) and not na(tb) and not na(zh) and not na(zl) and not na(t1c)
+        int   d = bu ? 1 : -1
+        color c = d == 1 ? bullCol : bearCol
+        box   b = showZone ? box.new(t1c, zh, time, zl, xloc = xloc.bar_time, extend = extend.right, border_color = color.new(c, 40), bgcolor = c, text = TFN.get(tfi), text_size = size.tiny, text_halign = text.align_right, text_valign = d == 1 ? text.align_bottom : text.align_top, text_color = color.new(c, 0)) : na
+        zns.push(Zn.new(d, tfi, zh, zl, tb + (maxAge + 1) * TSEC.get(tfi) * 1000, c3w = d == 1 ? cu : cd, bx = b))
+        int n = 0
+        int first = -1
+        for [j, q] in zns
+            if q.tfi == tfi
+                n += 1
+                if first < 0
+                    first := j
+        if n > maxLive and first >= 0
+            f_zEnd(zns.get(first))
+            zns.remove(first)
+
+// this bar's signal per zone timeframe (the newest zone's setup that passed the filters): direction, entry (FVG edge), stop (zone edge)
+array<int>   sgD = array.new<int>(5, 0)
+array<float> sgE = array.new<float>(5, na)
+array<float> sgS = array.new<float>(5, na)
+var int sobSig = 0         // setups found / passed the filters (all legs)
+var int sobPass = 0
+if barstate.isconfirmed
+    if nw0
+        f_zNew(0, bu0, be0, hi0, lo0, tc0, tb0, cu0, cd0)
+    if nw1
+        f_zNew(1, bu1, be1, hi1, lo1, tc1, tb1, cu1, cd1)
+    if nw2
+        f_zNew(2, bu2, be2, hi2, lo2, tc2, tb2, cu2, cd2)
+    if nw3
+        f_zNew(3, bu3, be3, hi3, lo3, tc3, tb3, cu3, cd3)
+    if nw4
+        f_zNew(4, bu4, be4, hi4, lo4, tc4, tb4, cu4, cd4)
+    if zns.size() > 0
+        array<float> eS = array.from(es0, es1, es2, es3, es4)
+        array<int>   eK = array.from(sk0, sk1, sk2, sk3, sk4)
+        for i = zns.size() - 1 to 0
+            Zn   z  = zns.get(i)
+            bool rm = false
+            if z.tap < 0
+                if time >= z.tEnd
+                    rm := true
+                else if z.dir == 1 ? low <= z.top : high >= z.bot
+                    z.tap    := bar_index
+                    z.winEnd := bar_index + WIN.get(z.tfi)
+            if not rm and z.tap >= 0
+                if z.dir == 1 ? close < z.bot : close > z.top
+                    rm := true
+                else
+                    bool setup = bar_index - 1 >= z.tap and (z.dir == 1 ? fvgUp and math.min(low[2], low[1]) <= z.top and math.min(low[2], low[1], low) > z.bot : fvgDn and math.max(high[2], high[1]) >= z.bot and math.max(high[2], high[1], high) < z.top)
+                    if setup
+                        int   k    = z.tfi
+                        float dm   = FDM.get(k)
+                        bool  pass = (z.dir == 1 ? allowLong : allowShort) and (not FOE.get(k) or z.dir * (close - eS.get(k)) > 0) and (not FST.get(k) or eK.get(k) == z.dir) and (not FEN.get(k) or z.dir * (close - enSlow) > 0) and (not FC3.get(k) or z.c3w) and (dm <= 0 or rngB < dm * atrP)
+                        sobSig += 1
+                        if pass
+                            sobPass += 1
+                            if sgD.get(k) == 0
+                                sgD.set(k, z.dir)
+                                sgE.set(k, z.dir == 1 ? low : high)
+                                sgS.set(k, z.dir == 1 ? z.bot : z.top)
+                        rm := true
+                    else if bar_index >= z.winEnd
+                        rm := true
+            if rm
+                f_zEnd(z)
+                zns.remove(i)
+// the leg's (slot's) window in chart bars: how long the limit stays armed
+f_slotWin() =>
+    int zk = LEG.get(curSlot)
+    zk >= 0 ? WIN.get(zk) : 1
+
+
+int  dowUse = dayofweek(time, tzUse)
+bool dayOk  = not dayOn or (dowUse == dayofweek.monday and dMon) or (dowUse == dayofweek.tuesday and dTue) or (dowUse == dayofweek.wednesday and dWed) or (dowUse == dayofweek.thursday and dThu) or (dowUse == dayofweek.friday and dFri) or (dowUse == dayofweek.saturday and dSat) or (dowUse == dayofweek.sunday and dSun)
+bool inHours = not na(time(timeframe.period, hoursSess, tzUse))
+bool hourOk  = not hoursOn or inHours
+// kill zones: Indian times (IST) of the bar's open, all moved by the shift; with kzAuto London / London Close move 1 hour later while
+// London is on winter time and New York while New York is (the times given are the summer times; Asia never moves)
+int  kzM   = hour(time, "Asia/Kolkata") * 60 + minute(time, "Asia/Kolkata")
+int  ukOff = (hour(time, "Europe/London") - hour(time, "UTC") + 24) % 24        // 1 = British summer time, 0 = winter
+int  nyOff = (hour(time, "America/New_York") - hour(time, "UTC") + 24) % 24     // 20 = New York summer time (UTC-4), 19 = winter
+int  lonSh = kzAuto and ukOff == 0 ? 60 : 0
+int  nySh  = kzAuto and nyOff == 19 ? 60 : 0
+f_inKz(int startM, int endM, int extra) =>
+    int ks = (startM + kzShift * 60 + extra + 1440) % 1440
+    int ke = (endM + kzShift * 60 + extra + 1440) % 1440
+    ks < ke ? (kzM >= ks and kzM < ke) : (kzM >= ks or kzM < ke)
+bool inAsia = f_inKz(330, 570, 0)
+bool inLon  = f_inKz(690, 870, lonSh)
+bool inNy   = f_inKz(990, 1170, nySh)
+bool inLc   = f_inKz(1170, 1290, lonSh)
+bool kzOk   = not kzOn or (kzAsia and inAsia) or (kzLon and inLon) or (kzNy and inNy) or (kzLc and inLc)
+// <<< ENGINE END
+
+// >>> STATS BEGIN (the framework of Auction_Retest_Sniper_SMC_Strategy.pine)
+// accuracy of the shown trades, credited when a trade closes. A target counts as reached when the best price after the fill
+// touched it before the stop (a bar that also hits the stop adds nothing: the order inside a bar is unknown); the final target
+// is reached exactly when the trade is a win.
+var array<int> tpHitN = array.new_int(4, 0)
+var int beN = 0      // closed at a stop moved to the entry (breakeven, 0R)
+var int lkN = 0      // closed at a stop moved into profit (locked profit)
+var int svN = 0      // v4.9: closed at the entry by the salvage target (0R)
+bool mvAny  = mv1On or mv2On or mv3On or beOn or svOn
+f_sgnR(float r) => (r >= 0 ? "+" : "") + str.tostring(r, "0.00") + "R"
+f_share(int n, int total) => total > 0 ? str.tostring(math.round(100.0 * n / total)) + "%" : "—"
+// "77 trades · 52% (40W/37L) · +12.00R"
+f_accTxt() => str.tostring(totW + totL) + " trades · " + f_share(totW, totW + totL) + " (" + str.tostring(totW) + "W/" + str.tostring(totL) + "L) · " + f_sgnR(totR)
+// "TP1 61% (47) · TP2 49% (38) · TP3 40% (31) · TP4 34% (26)"
+f_tpTxt() =>
+    string s = ""
+    for k = 1 to 4
+        int n = array.get(tpHitN, k - 1)
+        s := s + (k > 1 ? " · " : "") + "TP" + str.tostring(k) + " " + (k > exitK ? "n/a" : f_share(n, totW + totL) + " (" + str.tostring(n) + ")")
+    s
+f_beTxt() => "BE " + str.tostring(beN) + " (" + f_share(beN, totW + totL) + ") · locked profit " + str.tostring(lkN) + " (" + f_share(lkN, totW + totL) + ")" + (svOn ? " · salvage " + str.tostring(svN) + " (" + f_share(svN, totW + totL) + ")" : "")
+// <<< STATS END
+
+// >>> DRAW BEGIN (the framework of Auction_Retest_Sniper_SMC_Strategy.pine)
+var line  limLine = na
+var box   gBox    = na
+var box   rBox    = na
+var line  eLine   = na
+var line  l1      = na
+var line  l2      = na
+var line  l3      = na
+var bool  drawOn  = false
+var array<box>  drawnBoxes = array.new<box>()
+var array<line> drawnLines = array.new<line>()
+f_tpLine(float lvl, int k) =>
+    line ln = na
+    if k < exitK
+        ln := line.new(bar_index, lvl, bar_index, lvl, color = tpLineCol, width = 1)
+        array.push(drawnLines, ln)
+    ln
+// <<< DRAW END
+
+// ══════════════════════════ EXECUTION (strategy only, follows the engine) ═════════════
+// v6.0 true grid helpers: the slot's closed profit, position, entry / exit names, and closing / cancelling only the slot's orders
+var float slNet = 0.0        // the slot's closed profit (true grid; one slot: the strategy's)
+float slAvg = na             // the slot's average entry price (true grid)
+float mPnl  = 0.0            // this month's closed profit of the slot
+bool  dayOpen  = true         // the slot's daily R stop not hit (the engine's dayOpen; shown in the table)
+bool  crkPause = false        // the slot's Crooks C skip pause
+f_net() => gridOn ? slNet : strategy.netprofit
+f_avgPx() => gridOn ? slAvg : strategy.position_avg_price
+f_eid(bool isL) => curSlot == 0 ? (isL ? "L" : "S") : curSlot == 1 ? (isL ? "L2" : "S2") : (isL ? "L3" : "S3")
+f_xid(int k) => (curSlot == 0 ? "X" : curSlot == 1 ? "Y" : "Z") + str.tostring(k)
+f_cancelSlot() =>
+    if gridOn
+        strategy.cancel(f_eid(true))
+        strategy.cancel(f_eid(false))
+        for k = 1 to 4
+            strategy.cancel(f_xid(k))
+    else
+        strategy.cancel_all()
+f_closeSlot(string c) =>
+    if gridOn
+        strategy.close(f_eid(true), comment = c)
+        strategy.close(f_eid(false), comment = c)
+    else
+        strategy.close_all(comment = c)
+
+float  fx       = nz(request.currency_rate(syminfo.currency, strategy.account_currency, ignore_invalid_currency = true), 1.0)
+string tkU      = str.upper(syminfo.ticker)
+f_has(string a) => str.contains(tkU, a)
+bool   isFut    = syminfo.type == "futures"
+bool   isCrypto = syminfo.type == "crypto" or f_has("BTC") or f_has("ETH") or f_has("XRP") or f_has("SOL") or f_has("LTC") or f_has("BNB") or f_has("ADA") or f_has("DOGE") or f_has("DOT") or f_has("AVAX") or f_has("LINK") or f_has("MATIC") or f_has("TRX") or f_has("BCH") or f_has("SHIB") or f_has("TON") or f_has("USDT")
+bool   isGold   = f_has("XAU") or f_has("GOLD")
+bool   isSilver = f_has("XAG") or f_has("SILVER")
+bool   isPgm    = f_has("XPT") or f_has("XPD") or f_has("PLAT") or f_has("PALL")
+bool   isOil    = f_has("USOIL") or f_has("UKOIL") or f_has("WTI") or f_has("BRENT") or f_has("XTI") or f_has("XBR") or f_has("CRUDE") or f_has("OIL")
+bool   isGas    = f_has("NATGAS") or f_has("XNG") or f_has("NGAS") or f_has("NATURALGAS")
+float  unitsAuto = isFut ? 1.0 : syminfo.type == "forex" and not (isGold or isSilver or isPgm) ? 100000.0 : isGold ? 100.0 : isSilver ? 5000.0 : isPgm ? 100.0 : isCrypto ? 1.0 : isOil ? 1000.0 : isGas ? 10000.0 : 1.0
+float  unitsPer  = lotMode == LOT_FIX ? unitsLot : unitsAuto
+float  stepLots  = lotStep > 0 ? lotStep : isFut and lotMode == LOT_AUTO ? 1.0 : 0.01
+// costs per unit in the account currency: round-trip commission + spread
+float  costUnit  = commLot / unitsPer + spreadIn * syminfo.pointvalue * fx
+
+// order prices on the tick grid that trigger on exactly the bars where the engine's unrounded level is touched
+f_floorTick(float x) => math.round_to_mintick(math.floor(x / syminfo.mintick + 1e-6) * syminfo.mintick)
+f_ceilTick(float x)  => math.round_to_mintick(math.ceil(x / syminfo.mintick - 1e-6) * syminfo.mintick)
+f_entryPx(bool isL)  => isL ? f_floorTick(lim + syminfo.mintick * 0.001) : f_ceilTick(lim - syminfo.mintick * 0.001)
+f_stopPx(bool isL)   => isL ? f_floorTick(stp + syminfo.mintick * 0.001) : f_ceilTick(stp - syminfo.mintick * 0.001)
+
+// execution state
+var int   exState   = 0      // 0 nothing · 1 entry order working · 2 in a position
+var bool  exL       = true
+var float exQty     = na
+var float exRiskUsd = na
+var float exBase    = baseRiskIn   // the base risk of the open trade (for its booking)
+var float exBaseWin = 0.0          // v5.1: the base win at the final TP of the open trade (Profit: Oscar's goal)
+var float exCostPx  = 0.0    // earn-back: target push in price
+var float exPnl     = 0.0    // realised P&L of the executed trade (partials included)
+var int   nClosed   = 0
+var int   sigN      = 0
+var int   takenN    = 0
+var int   skipN     = 0
+var int   missN     = 0
+var int   diffN     = 0      // exits where the emulator's result differs from the engine's (stop + target in one bar)
+var int   exArm     = na     // engine armBar of the setup the strategy took
+var float exPartDone = 0.0   // quantity already closed by partial exits
+var string skipWhy  = ""
+// money management state
+var float dayPnl    = 0.0
+var int   lossRow   = 0
+var int   winRow    = 0
+var bool  dayBlock  = false
+var int   pauseLeft = 0
+var bool  paused    = false
+var float recPool   = 0.0    // unrecovered $ losses
+var int   recLosses = 0      // losses in a row while losses are unrecovered
+var int   dUnits    = 1      // D'Alembert units
+var float carried   = 0.0    // Rule C: closed-trade equity below its last high
+var bool  capStop   = false  // hard cap "Stop trading" fired
+var array<float> labSeq = array.from(1.0, 2.0, 3.0)   // Labouchere units
+var int   parWins   = 0      // Paroli wins in a row
+var int   rdUnits   = 1      // Reverse D'Alembert units
+var int   oscU      = 1      // Oscar's Grind units
+var float oscP      = 0.0    // Oscar's Grind cycle profit
+var float crkL      = 0.0    // Crooks: $ loss to win back in this cycle
+var float crkFx     = 0.0    // v5.3: the fixed recovery part ($ to win back; 0 = not set)
+var array<float> mmRa  = array.new_float(0)   // v5.4: the R of the last trades (oldest first, at most 200)
+var array<float> mmEqA = array.new_float(0)   // v5.4: the closed profit after each trade (none = [0]; cleared at the monthly restart)
+var int   mmS1326   = 0      // v5.4: 1-3-2-6 step
+var int   mmLossRow = 0      // v5.4: losses in a row (Cooling-off)
+var int   mmCoolLeft = 0     // v5.4: signals still to skip (Cooling-off)
+var float exRisk0   = 0.0    // v5.4: the planned risk of the open trade (its R = P&L / this)
+var int   crkN      = 0      // Crooks: closed trades in this cycle
+var bool  crkRec    = false  // Crooks: the trade in progress is a recovery trade
+var bool  crkW      = false  // Crooks C: the last closed trade was a win
+var bool  pzLoss    = false  // v6.2 0.01 lot after a loss: the last closed trade lost (the small lot until a win)
+int       crkNp     = recMode == L_CRL ? 1 : crkCnOn ? crkCn : 1   // v5.0: Crooks L takes its parts from the drawdown
+var int   crkP      = crkNp  // Crooks C over N wins: parts of the loss still to win back (a recovery trade wins loss / parts)
+var int   crkF      = 0      // Crooks C rule: losing recovery trades in a row in this cycle
+var bool  crkWait   = false  // wait rule: waiting for M wins in a row
+var int   crkWW     = 0      //   wins in a row while waiting
+var bool  crkNeedL  = false  //   the M wins came: the next recovery trade waits for a loss, then a win
+var bool  crkSkip   = false  // skip rule: trading is paused
+var int   crkSkipLeft = 0    //   counted days still to skip
+var float mNet0     = 0.0    // monthly lock: closed profit before this month
+var float rNet0     = 0.0    // v4.8 monthly restart: closed profit at the last restart (the money rules count from it)
+var float mPeak     = 0.0    //   this month's highest closed profit
+var bool  mStop     = false  //   no new trades until next month (monthly lock or profit lock)
+var bool  pLocked   = false  //   profit lock: the month reached the lock amount
+var bool  mRestPend = false  //   monthly restart of the loss recovery, once no trade of the old month is left
+bool      crkCFam   = recMode == L_CRC or recMode == L_CRE or recMode == L_CRF or recMode == L_CRG or recMode == L_CRH or recMode == L_CRI or recMode == L_CRJ or recMode == L_CRK or recMode == L_CRL or recMode == L_CRX   // v4.5: Crooks C and E - J (v5.0: K, L; v5.2: X)
+bool      crkPrOn   = crkCFam and crkPr != CPR_OFF
+var float crkPk     = 0.0    // v4.5 Crooks J: the highest closed profit (at each booked trade)
+bool      ladFam    = recMode == L_CRF or recMode == L_CRG or recMode == L_CRH or recMode == L_CRI or recMode == L_CRJ or recMode == L_CRK   // v4.6 profit ladder: Crooks F - J (v5.0: K)
+float     ladLam    = ladMode == LAD_MED ? 0.7 : ladMode == LAD_HIGH ? 0.6 : ladMode == LAD_XH ? 0.5 : ladMode == LAD_MAX ? 0.4 : 0.8    //   lock: share of the best profit kept
+float     ladPhi    = ladMode == LAD_MED ? 0.15 : ladMode == LAD_HIGH ? 0.2 : ladMode == LAD_XH ? 0.25 : ladMode == LAD_MAX ? 0.3 : 0.1   //   share of the cushion added to the base
+float     ladBmax   = ladMode == LAD_MED ? 3.0 : ladMode == LAD_HIGH ? 5.0 : ladMode == LAD_XH ? 8.0 : ladMode == LAD_MAX ? 12.0 : 2.0   //   most base (x base)
+float     ladGam    = ladMode == LAD_MED ? 0.3 : ladMode == LAD_HIGH ? 0.35 : ladMode == LAD_XH ? 0.4 : ladMode == LAD_MAX ? 0.5 : 0.25  //   most extra loss (share of the cushion)
+// the profit ladder now: on, the start guard (closed profit 0 or less), its base, and the cushion (the closed profit above the lock)
+f_lad(float B) =>
+    bool  on = ladMode != LAD_OFF and ladFam and ladT > 0 and crkPk >= ladT
+    float C  = on ? math.max(0.0, f_net() - rNet0 - ladLam * crkPk) : 0.0
+    [on, on and recMode != L_CRK and f_net() - rNet0 <= 0, on ? B + math.min((ladBmax - 1.0) * B, ladPhi * C) : B, C]   // v5.0: no start guard for Crooks K (its own zone)
+var bool  exT1      = false  // Crooks TP1 rule: this trade banks the recovery amount at TP1 with half, the rest runs to TP2
+var float exT1Stop  = na     // its stop before TP1 (Crooks TP1 Rule: Stop Before TP1)
+var float exT1Tight = na     // the tight stop (TP1 / 2): a stop-out loses exactly the recovery amount
+var bool  exT1Half  = false  // the TP1 half is booked: the rest's stop is at the entry
+var float exT1Tp1   = na     // its own TP1 and TP2 (the engine's levels change with its next setup while the rest runs on)
+var float exT1Tp2   = na
+var int   exW       = 0
+var int   exLn      = 0
+// Crooks: the next trade is a recovery trade. A / B: trades 3, 5, 7 ... of the cycle; C: the trade after a win while a loss is owed; D: trades 3, 6, 9 ...
+// (C with the wait rule: not while waiting for the M wins, nor before the loss that follows them)
+f_crkRecNext() => ((recMode == L_CRA or recMode == L_CRB) and crkN >= 2 and crkN % 2 == 0) or (crkCFam and crkW and crkL > 0 and not (crkPrOn and crkPr == CPR_WAIT and (crkWait or crkNeedL))) or (recMode == L_CRD and crkN >= 2 and (crkN - 2) % 3 == 0)
+// the risk of a Crooks rule's next trade at base B (v4.6: also at the profit ladder's base): x = the part of the loss it goes for, rn = a recovery
+// trade, useT1 = the TP1 rule, mul = its stop-out multiple, eRisk = the stop-out loss of the Crooks E / I lot (0.01)
+f_crkRule(float B, float x, bool rn, bool useT1, float mul, float eRisk, float xr) =>
+    float q = rn ? (useT1 ? math.max(B, x) : math.max(B, x / xr)) : B
+    if rn and (recMode == L_CRF or recMode == L_CRI)
+        q := math.min(q, math.max(1.0, crkFK) * B / mul)
+    else if rn and recMode == L_CRH
+        q := math.min(q, math.max(B, strategy.equity * crkHPct / 100.0) / mul)
+    else if rn and (recMode == L_CRJ or recMode == L_CRK)
+        q := math.max(B, q * math.max(0.0, 1.0 - math.max(0.0, crkPk - (f_net() - rNet0)) / (crkJX * B)))
+    else if rn and recMode == L_CRX and cxLim == CXL_TRADE
+        q := math.min(q, math.max(B, cxLimUsd) / mul)   // v5.2 Crooks X: the per-trade limit
+    else if not rn and crkL > 0 and (recMode == L_CRE or recMode == L_CRI or recMode == L_CRL or recMode == L_CRX)
+        q := math.min(B, eRisk)
+    q
+// v5.1 Size By Profit: what a final-TP win brings per $ of stop-out loss for a stop of rp, costs included (earn-back pushes the target by
+// them, so a win nets exitR x rp); a stop of 0 or a target inside the costs: the R alone
+f_pD(float rp) =>
+    float lu = rp * syminfo.pointvalue * fx + costUnit
+    float wn = earnBack ? exitR * rp * syminfo.pointvalue * fx : exitR * rp * syminfo.pointvalue * fx - costUnit
+    lu > 0 and wn > 0 ? wn / lu : exitR
+// v5.2 Crooks X: the step the closed profit v is in (-1 below the start), and the loss to win back from the levels: below the start the gap to
+// it, above it the gap to the next cxStep level (at most the best crkPk); at the best nothing (0.005: a fraction of a cent under a level counts as at it)
+f_xIdx(float v) => v < -0.005 ? -1 : int(math.floor((v + 0.005) / math.max(0.01, cxStep)))
+f_xTarget(float v) =>
+    float xs = math.max(0.01, cxStep)
+    v < -0.005 ? -v : v >= crkPk - 0.005 ? 0.0 : math.max(0.0, math.min(crkPk, (math.floor((v + 0.005) / xs) + 1) * xs) - v)
+// v5.4 money rules: the average closed profit and Kelly learned from the kept R values
+f_mmMA() =>
+    int n0 = array.size(mmEqA)
+    float out = 0.0
+    if n0 > 0
+        int n = math.max(1, math.min(math.min(mmEqN, 200), n0))
+        float mmSum = 0.0
+        for q = n0 - n to n0 - 1
+            mmSum += array.get(mmEqA, q)
+        out := mmSum / n
+    out
+f_mmKelly(float B, float E, float ml) =>
+    int n0 = array.size(mmRa)
+    float out = B
+    if n0 >= math.max(1, mmKMin)
+        int w0 = math.max(0, n0 - math.max(1, math.min(mmKWin, 200)))
+        int nw = 0
+        int nl = 0
+        float sw = 0.0
+        float sl = 0.0
+        for q = w0 to n0 - 1
+            float v = array.get(mmRa, q)
+            if v > 0
+                nw += 1
+                sw += v
+            else
+                nl += 1
+                sl += v
+        float p  = float(nw) / float(n0 - w0)
+        float rw = nw > 0 ? sw / nw : 0.0
+        float lw = nl > 0 ? -sl / nl : 1.0
+        float f  = rw > 0 and lw > 0 ? math.max(0.0, (p * rw - (1 - p) * lw) / (rw * lw)) * mmKFrac : 0.0
+        out := f > 0 ? f * E * lw : ml
+    out
+// v5.0 Crooks L: the parts of a loss just booked, from the closed profit after it (below the start: the drawdown from the start; above it:
+// the drawdown from the best), in steps of the booked trade's base
+f_lParts() =>
+    float nR = f_net() - rNet0
+    float dd = nR < 0 ? -nR : crkPk - nR
+    float lStep = nR < 0 ? clZ1 * exBase : clZ2 * exBase
+    int   mx = nR < 0 ? clZ1N : clZ2N
+    int   np = 1
+    if nR < crkPk and lStep > 0
+        np := math.max(1, math.min(mx, math.ceil(dd / lStep - 1e-9)))
+    np
+// v5.0 Crooks L: at a new best (the closed profit at its high since the start or the monthly restart, also at the start) the base grows with the profit
+f_lBase(float B, float pD) =>
+    float nR = f_net() - rNet0
+    nR >= crkPk ? B + math.min((math.max(1.0, clGrowX) - 1.0) * B, math.max(0.0, clGrow / 100.0 * nR / pD)) : B
+
+f_tgtPx(bool isL, float lvl) => isL ? f_ceilTick(lvl + exCostPx - syminfo.mintick * 0.001) : f_floorTick(lvl - exCostPx + syminfo.mintick * 0.001)
+// v4.9: the salvage target is the entry itself (no earn-back push), so the strategy leaves on the same bar and at the same price as the engine
+f_tgtPx0(bool isL, float lvl) => isL ? f_ceilTick(lvl - syminfo.mintick * 0.001) : f_floorTick(lvl + syminfo.mintick * 0.001)
+// exits of the executed trade: partials before the final exit and the final exit, all with the current stop
+f_exitsStd(bool isL, bool withTargets) =>
+    string eid = f_eid(isL)
+    float  sPx = f_stopPx(isL)
+    // created in the order X1, X2, X3, X4 from the arm on, so the partials keep their reserved quantity
+    if withTargets
+        if pp1 > 0 and exPartDone < exQty * pp1 / 100.0 - 1e-9
+            strategy.exit(f_xid(1), eid, qty = exQty * pp1 / 100.0, limit = f_tgtPx(isL, t1), stop = sPx)
+        if pp2 > 0 and exPartDone < exQty * (pp1 + pp2) / 100.0 - 1e-9
+            strategy.exit(f_xid(2), eid, qty = exQty * pp2 / 100.0, limit = f_tgtPx(isL, t2), stop = sPx)
+        if pp3 > 0 and exPartDone < exQty * (pp1 + pp2 + pp3) / 100.0 - 1e-9
+            strategy.exit(f_xid(3), eid, qty = exQty * pp3 / 100.0, limit = f_tgtPx(isL, t3), stop = sPx)
+        strategy.exit(f_xid(4), eid, qty_percent = 100, limit = trTrig == "sv" ? f_tgtPx0(isL, tF) : f_tgtPx(isL, tF), stop = sPx)
+    else
+        if pp1 > 0
+            strategy.exit(f_xid(1), eid, qty = exQty * pp1 / 100.0, stop = sPx)
+        if pp2 > 0
+            strategy.exit(f_xid(2), eid, qty = exQty * pp2 / 100.0, stop = sPx)
+        if pp3 > 0
+            strategy.exit(f_xid(3), eid, qty = exQty * pp3 / 100.0, stop = sPx)
+        strategy.exit(f_xid(4), eid, qty_percent = 100, stop = sPx)
+// Crooks TP1 rule: the TP1 part (crkT1Pct) closes at TP1, the rest at TP2; once TP1 is booked the rest's stop is the entry
+f_exitsT1(bool isL, bool withTargets) =>
+    string eid = f_eid(isL)
+    float  sPx = exT1Half ? (isL ? f_floorTick(f_avgPx() + syminfo.mintick * 0.001) : f_ceilTick(f_avgPx() - syminfo.mintick * 0.001)) : exT1Stop
+    if withTargets
+        if not exT1Half
+            strategy.exit(f_xid(1), eid, qty = exQty * crkT1Pct / 100.0, limit = f_tgtPx(isL, exT1Tp1), stop = sPx)
+        strategy.exit(f_xid(4), eid, qty_percent = 100, limit = f_tgtPx(isL, exT1Tp2), stop = sPx)
+    else
+        strategy.exit(f_xid(1), eid, qty = exQty * crkT1Pct / 100.0, stop = sPx)
+        strategy.exit(f_xid(4), eid, qty_percent = 100, stop = sPx)
+f_setExits(bool isL, bool withTargets) =>
+    if exT1
+        f_exitsT1(isL, withTargets)
+    else
+        f_exitsStd(isL, withTargets)
+
+// ── time filters and news windows (execution only) ──
+int   curM   = hour(time, tzUse) * 60 + minute(time, tzUse)
+int   prevM  = hour(time[1], tzUse) * 60 + minute(time[1], tzUse)
+int   fcM    = fcHour * 60 + fcMin
+bool  fcNow  = fcOn and (curM >= prevM ? (prevM < fcM and curM >= fcM) : (fcM > prevM or fcM <= curM))
+int   dowNow    = dayofweek(time, tzUse)
+int   dowPrev   = dayofweek(time[1], tzUse)
+bool  wkndStart = weekendOn and dowNow == dayofweek.saturday and dowPrev != dayofweek.saturday
+int   preMs  = newsPre * 60000
+int   prevT  = nz(time[1], time)
+f_nBlock(bool on, int t0, int dur) => on and time >= t0 - preMs and time < t0 + dur * 60000
+f_nStart(bool on, int t0) => on and time >= t0 and prevT < t0
+// daily window (set in New York summer time): with dnAuto it moves by the change in the gap between the time zone of DAYS AND HOURS and
+// New York against 1 July, so it keeps the same New York time all year (IST: 1 hour later while New York is on winter time)
+f_nyGap(int t) => ((hour(t, tzUse) - hour(t, "America/New_York")) * 60 + minute(t, tzUse) - minute(t, "America/New_York") + 2880) % 1440
+int   dnSh  = dnAuto ? (f_nyGap(time) - f_nyGap(timestamp("UTC", year(time, "UTC"), 7, 1, 12, 0)) + 2160) % 1440 - 720 : 0
+int   dnS   = (int(str.tonumber(str.substring(dNewsSess, 0, 2))) * 60 + int(str.tonumber(str.substring(dNewsSess, 2, 4))) + dnSh + 1440) % 1440
+int   dnE   = (int(str.tonumber(str.substring(dNewsSess, 5, 7))) * 60 + int(str.tonumber(str.substring(dNewsSess, 7, 9))) + dnSh + 1440) % 1440
+// computed on every bar (outside the and/or chains) so their history is consistent; a moved window: the bar opens inside it, like the session
+bool  inDSess   = not na(time(timeframe.period, dNewsSess, tzUse))
+bool  inDNews   = dnSh == 0 ? inDSess : dnS < dnE ? curM >= dnS and curM < dnE : curM >= dnS or curM < dnE
+bool  dNewsIn   = dNewsOn and inDNews
+bool  dNewsPrev = dNewsOn and inDNews[1]
+// daily window: block from newsPre minutes before its start until it ends
+bool  dPre = false
+if dNewsOn and newsPre > 0
+    int diff = (dnS - curM + 1440) % 1440
+    dPre := diff > 0 and diff <= newsPre
+bool  newsBlock = dNewsIn or dPre or f_nBlock(n1On, n1T, n1Dur) or f_nBlock(n2On, n2T, n2Dur) or f_nBlock(n3On, n3T, n3Dur) or f_nBlock(n4On, n4T, n4Dur) or f_nBlock(n5On, n5T, n5Dur)
+bool  newsStart = (dNewsIn and not dNewsPrev) or f_nStart(n1On, n1T) or f_nStart(n2On, n2T) or f_nStart(n3On, n3T) or f_nStart(n4On, n4T) or f_nStart(n5On, n5T)
+bool  flatNow   = fcNow or wkndStart or newsStart
+
+int   udKey = year(time, tzUse) * 10000 + month(time, tzUse) * 100 + dayofmonth(time, tzUse)
+bool  udNew = udKey != nz(udKey[1], udKey)
+int   udDow = dayofweek(time, tzUse)
+int   mKey = year(time, tzUse) * 100 + month(time, tzUse)
+bool  mNew = mKey != nz(mKey[1], mKey)
+// ── v6.0 this bar's closed trades and open position of each slot (grid: leg 2 = entries L2 / S2, leg 3 = L3 / S3) ──
+float netPrev = nz(strategy.netprofit[1])
+float cpA = 0.0
+float cpB = 0.0
+float cpC = 0.0
+bool  ccA = false
+bool  ccB = false
+bool  ccC = false
+if strategy.closedtrades > nClosed
+    for k = nClosed to strategy.closedtrades - 1
+        string cid = strategy.closedtrades.entry_id(k)
+        if gridOn and (cid == "L2" or cid == "S2")
+            cpB += strategy.closedtrades.profit(k)
+            ccB := true
+        else if gridOn and (cid == "L3" or cid == "S3")
+            cpC += strategy.closedtrades.profit(k)
+            ccC := true
+        else
+            cpA += strategy.closedtrades.profit(k)
+            ccA := true
+    nClosed := strategy.closedtrades
+float posA = 0.0
+float posB = 0.0
+float posM = 0.0
+float avgA = na
+float avgB = na
+float avgC = na
+if gridOn and strategy.opentrades > 0
+    float vA = 0.0
+    float vB = 0.0
+    float vC = 0.0
+    for k = 0 to strategy.opentrades - 1
+        string oid = strategy.opentrades.entry_id(k)
+        float  osz = strategy.opentrades.size(k)
+        if oid == "L2" or oid == "S2"
+            posB += osz
+            vB   += math.abs(osz) * strategy.opentrades.entry_price(k)
+        else if oid == "L3" or oid == "S3"
+            posM += osz
+            vC   += math.abs(osz) * strategy.opentrades.entry_price(k)
+        else
+            posA += osz
+            vA   += math.abs(osz) * strategy.opentrades.entry_price(k)
+    avgA := posA != 0 ? vA / math.abs(posA) : na
+    avgB := posB != 0 ? vB / math.abs(posB) : na
+    avgC := posM != 0 ? vC / math.abs(posM) : na
+// ── v6.1 true grid: leg 2 (sb) and leg 3 (sc) keep their engine and execution state here between their passes ──
+type Slot
+    int st = 0
+    int armBar
+    int fillBar
+    int lastExit
+    int lastFill
+    int lastDir = 0
+    float lim
+    float stp
+    float stp0
+    float trRisk
+    float t1
+    float t2
+    float t3
+    float t4
+    float tF
+    int tpHit = 0
+    string trTrig = ""
+    bool trHalf = false
+    bool trGhost = false
+    string trSkip = ""
+    float bestPx
+    bool trMkt = false
+    int trSrc = 0
+    int dayFills = 0
+    int dayW = 0
+    int dayL = 0
+    float dayR = 0.0
+    float dayRiskR = 0.0
+    int lossDirBlk = 0
+    bool evArm = false
+    bool evArmL = false
+    bool evFill = false
+    bool evFillL = false
+    bool evExit = false
+    bool evWin = false
+    float evRes
+    bool evMove = false
+    bool evTp = false
+    bool evSalv = false
+    string evTrig = ""
+    string evCancel = ""
+    line limLine
+    box gBox
+    box rBox
+    line eLine
+    line l1
+    line l2
+    line l3
+    bool drawOn = false
+    int exState = 0
+    bool exL = true
+    float exQty
+    float exRiskUsd
+    float exBase
+    float exBaseWin = 0.0
+    float exCostPx = 0.0
+    float exPnl = 0.0
+    int exArm
+    float exPartDone = 0.0
+    string skipWhy = ""
+    float dayPnl = 0.0
+    int lossRow = 0
+    int winRow = 0
+    bool dayBlock = false
+    int pauseLeft = 0
+    bool paused = false
+    float recPool = 0.0
+    int recLosses = 0
+    int dUnits = 1
+    float carried = 0.0
+    bool capStop = false
+    array<float> labSeq
+    int parWins = 0
+    int rdUnits = 1
+    int oscU = 1
+    float oscP = 0.0
+    float crkL = 0.0
+    float crkFx = 0.0
+    array<float> mmRa
+    array<float> mmEqA
+    int mmS1326 = 0
+    int mmLossRow = 0
+    int mmCoolLeft = 0
+    float exRisk0 = 0.0
+    int crkN = 0
+    bool crkRec = false
+    bool crkW = false
+    int crkP
+    int crkF = 0
+    bool crkWait = false
+    int crkWW = 0
+    bool crkNeedL = false
+    bool crkSkip = false
+    int crkSkipLeft = 0
+    float mNet0 = 0.0
+    float rNet0 = 0.0
+    float mPeak = 0.0
+    bool mStop = false
+    bool pLocked = false
+    bool mRestPend = false
+    float crkPk = 0.0
+    bool exT1 = false
+    float exT1Stop
+    float exT1Tight
+    bool exT1Half = false
+    float exT1Tp1
+    float exT1Tp2
+    int exW = 0
+    int exLn = 0
+    float baseRisk
+    float slNet = 0.0
+    float mPnl = 0.0
+    bool dayOpen = true
+    bool crkPause = false
+    bool pzLoss = false
+var Slot sb = Slot.new(exBase = baseRiskIn, labSeq = array.from(1.0, 2.0, 3.0), mmRa = array.new_float(0), mmEqA = array.new_float(0), crkP = crkNp, baseRisk = sizeBy == SB_PROFIT ? baseRiskIn / exitR : baseRiskIn)
+var Slot sc = Slot.new(exBase = baseRiskIn, labSeq = array.from(1.0, 2.0, 3.0), mmRa = array.new_float(0), mmEqA = array.new_float(0), crkP = crkNp, baseRisk = sizeBy == SB_PROFIT ? baseRiskIn / exitR : baseRiskIn)
+if newDay and gridOn           // the engine's day counters of slots 1 and 2 (slot 0's are reset by the engine above)
+    sb.dayFills   := 0
+    sb.dayW       := 0
+    sb.dayL       := 0
+    sb.dayR       := 0.0
+    sb.dayRiskR   := 0.0
+    sb.lossDirBlk := 0
+    sc.dayFills   := 0
+    sc.dayW       := 0
+    sc.dayL       := 0
+    sc.dayR       := 0.0
+    sc.dayRiskR   := 0.0
+    sc.lossDirBlk := 0
+// ── v6.0 the slots: 0 = leg 1 (or the only one), 1 = leg 2, 2 = leg 3 (grid) ──
+for slot = 0 to (gridOn ? 2 : 0)
+    for ph = 0 to 2
+        if ph != 1
+            if slot >= 1
+                Slot so = slot == 1 ? sb : sc
+                int x_st = st
+                st := so.st
+                so.st := x_st
+                int x_armBar = armBar
+                armBar := so.armBar
+                so.armBar := x_armBar
+                int x_fillBar = fillBar
+                fillBar := so.fillBar
+                so.fillBar := x_fillBar
+                int x_lastExit = lastExit
+                lastExit := so.lastExit
+                so.lastExit := x_lastExit
+                int x_lastFill = lastFill
+                lastFill := so.lastFill
+                so.lastFill := x_lastFill
+                int x_lastDir = lastDir
+                lastDir := so.lastDir
+                so.lastDir := x_lastDir
+                float x_lim = lim
+                lim := so.lim
+                so.lim := x_lim
+                float x_stp = stp
+                stp := so.stp
+                so.stp := x_stp
+                float x_stp0 = stp0
+                stp0 := so.stp0
+                so.stp0 := x_stp0
+                float x_trRisk = trRisk
+                trRisk := so.trRisk
+                so.trRisk := x_trRisk
+                float x_t1 = t1
+                t1 := so.t1
+                so.t1 := x_t1
+                float x_t2 = t2
+                t2 := so.t2
+                so.t2 := x_t2
+                float x_t3 = t3
+                t3 := so.t3
+                so.t3 := x_t3
+                float x_t4 = t4
+                t4 := so.t4
+                so.t4 := x_t4
+                float x_tF = tF
+                tF := so.tF
+                so.tF := x_tF
+                int x_tpHit = tpHit
+                tpHit := so.tpHit
+                so.tpHit := x_tpHit
+                string x_trTrig = trTrig
+                trTrig := so.trTrig
+                so.trTrig := x_trTrig
+                bool x_trHalf = trHalf
+                trHalf := so.trHalf
+                so.trHalf := x_trHalf
+                bool x_trGhost = trGhost
+                trGhost := so.trGhost
+                so.trGhost := x_trGhost
+                string x_trSkip = trSkip
+                trSkip := so.trSkip
+                so.trSkip := x_trSkip
+                float x_bestPx = bestPx
+                bestPx := so.bestPx
+                so.bestPx := x_bestPx
+                bool x_trMkt = trMkt
+                trMkt := so.trMkt
+                so.trMkt := x_trMkt
+                int x_trSrc = trSrc
+                trSrc := so.trSrc
+                so.trSrc := x_trSrc
+                int x_dayFills = dayFills
+                dayFills := so.dayFills
+                so.dayFills := x_dayFills
+                int x_dayW = dayW
+                dayW := so.dayW
+                so.dayW := x_dayW
+                int x_dayL = dayL
+                dayL := so.dayL
+                so.dayL := x_dayL
+                float x_dayR = dayR
+                dayR := so.dayR
+                so.dayR := x_dayR
+                float x_dayRiskR = dayRiskR
+                dayRiskR := so.dayRiskR
+                so.dayRiskR := x_dayRiskR
+                int x_lossDirBlk = lossDirBlk
+                lossDirBlk := so.lossDirBlk
+                so.lossDirBlk := x_lossDirBlk
+                bool x_evArm = evArm
+                evArm := so.evArm
+                so.evArm := x_evArm
+                bool x_evArmL = evArmL
+                evArmL := so.evArmL
+                so.evArmL := x_evArmL
+                bool x_evFill = evFill
+                evFill := so.evFill
+                so.evFill := x_evFill
+                bool x_evFillL = evFillL
+                evFillL := so.evFillL
+                so.evFillL := x_evFillL
+                bool x_evExit = evExit
+                evExit := so.evExit
+                so.evExit := x_evExit
+                bool x_evWin = evWin
+                evWin := so.evWin
+                so.evWin := x_evWin
+                float x_evRes = evRes
+                evRes := so.evRes
+                so.evRes := x_evRes
+                bool x_evMove = evMove
+                evMove := so.evMove
+                so.evMove := x_evMove
+                bool x_evTp = evTp
+                evTp := so.evTp
+                so.evTp := x_evTp
+                bool x_evSalv = evSalv
+                evSalv := so.evSalv
+                so.evSalv := x_evSalv
+                string x_evTrig = evTrig
+                evTrig := so.evTrig
+                so.evTrig := x_evTrig
+                string x_evCancel = evCancel
+                evCancel := so.evCancel
+                so.evCancel := x_evCancel
+                line x_limLine = limLine
+                limLine := so.limLine
+                so.limLine := x_limLine
+                box x_gBox = gBox
+                gBox := so.gBox
+                so.gBox := x_gBox
+                box x_rBox = rBox
+                rBox := so.rBox
+                so.rBox := x_rBox
+                line x_eLine = eLine
+                eLine := so.eLine
+                so.eLine := x_eLine
+                line x_l1 = l1
+                l1 := so.l1
+                so.l1 := x_l1
+                line x_l2 = l2
+                l2 := so.l2
+                so.l2 := x_l2
+                line x_l3 = l3
+                l3 := so.l3
+                so.l3 := x_l3
+                bool x_drawOn = drawOn
+                drawOn := so.drawOn
+                so.drawOn := x_drawOn
+                int x_exState = exState
+                exState := so.exState
+                so.exState := x_exState
+                bool x_exL = exL
+                exL := so.exL
+                so.exL := x_exL
+                float x_exQty = exQty
+                exQty := so.exQty
+                so.exQty := x_exQty
+                float x_exRiskUsd = exRiskUsd
+                exRiskUsd := so.exRiskUsd
+                so.exRiskUsd := x_exRiskUsd
+                float x_exBase = exBase
+                exBase := so.exBase
+                so.exBase := x_exBase
+                float x_exBaseWin = exBaseWin
+                exBaseWin := so.exBaseWin
+                so.exBaseWin := x_exBaseWin
+                float x_exCostPx = exCostPx
+                exCostPx := so.exCostPx
+                so.exCostPx := x_exCostPx
+                float x_exPnl = exPnl
+                exPnl := so.exPnl
+                so.exPnl := x_exPnl
+                int x_exArm = exArm
+                exArm := so.exArm
+                so.exArm := x_exArm
+                float x_exPartDone = exPartDone
+                exPartDone := so.exPartDone
+                so.exPartDone := x_exPartDone
+                string x_skipWhy = skipWhy
+                skipWhy := so.skipWhy
+                so.skipWhy := x_skipWhy
+                float x_dayPnl = dayPnl
+                dayPnl := so.dayPnl
+                so.dayPnl := x_dayPnl
+                int x_lossRow = lossRow
+                lossRow := so.lossRow
+                so.lossRow := x_lossRow
+                int x_winRow = winRow
+                winRow := so.winRow
+                so.winRow := x_winRow
+                bool x_dayBlock = dayBlock
+                dayBlock := so.dayBlock
+                so.dayBlock := x_dayBlock
+                int x_pauseLeft = pauseLeft
+                pauseLeft := so.pauseLeft
+                so.pauseLeft := x_pauseLeft
+                bool x_paused = paused
+                paused := so.paused
+                so.paused := x_paused
+                float x_recPool = recPool
+                recPool := so.recPool
+                so.recPool := x_recPool
+                int x_recLosses = recLosses
+                recLosses := so.recLosses
+                so.recLosses := x_recLosses
+                int x_dUnits = dUnits
+                dUnits := so.dUnits
+                so.dUnits := x_dUnits
+                float x_carried = carried
+                carried := so.carried
+                so.carried := x_carried
+                bool x_capStop = capStop
+                capStop := so.capStop
+                so.capStop := x_capStop
+                array<float> x_labSeq = labSeq
+                labSeq := so.labSeq
+                so.labSeq := x_labSeq
+                int x_parWins = parWins
+                parWins := so.parWins
+                so.parWins := x_parWins
+                int x_rdUnits = rdUnits
+                rdUnits := so.rdUnits
+                so.rdUnits := x_rdUnits
+                int x_oscU = oscU
+                oscU := so.oscU
+                so.oscU := x_oscU
+                float x_oscP = oscP
+                oscP := so.oscP
+                so.oscP := x_oscP
+                float x_crkL = crkL
+                crkL := so.crkL
+                so.crkL := x_crkL
+                float x_crkFx = crkFx
+                crkFx := so.crkFx
+                so.crkFx := x_crkFx
+                array<float> x_mmRa = mmRa
+                mmRa := so.mmRa
+                so.mmRa := x_mmRa
+                array<float> x_mmEqA = mmEqA
+                mmEqA := so.mmEqA
+                so.mmEqA := x_mmEqA
+                int x_mmS1326 = mmS1326
+                mmS1326 := so.mmS1326
+                so.mmS1326 := x_mmS1326
+                int x_mmLossRow = mmLossRow
+                mmLossRow := so.mmLossRow
+                so.mmLossRow := x_mmLossRow
+                int x_mmCoolLeft = mmCoolLeft
+                mmCoolLeft := so.mmCoolLeft
+                so.mmCoolLeft := x_mmCoolLeft
+                float x_exRisk0 = exRisk0
+                exRisk0 := so.exRisk0
+                so.exRisk0 := x_exRisk0
+                int x_crkN = crkN
+                crkN := so.crkN
+                so.crkN := x_crkN
+                bool x_crkRec = crkRec
+                crkRec := so.crkRec
+                so.crkRec := x_crkRec
+                bool x_crkW = crkW
+                crkW := so.crkW
+                so.crkW := x_crkW
+                int x_crkP = crkP
+                crkP := so.crkP
+                so.crkP := x_crkP
+                int x_crkF = crkF
+                crkF := so.crkF
+                so.crkF := x_crkF
+                bool x_crkWait = crkWait
+                crkWait := so.crkWait
+                so.crkWait := x_crkWait
+                int x_crkWW = crkWW
+                crkWW := so.crkWW
+                so.crkWW := x_crkWW
+                bool x_crkNeedL = crkNeedL
+                crkNeedL := so.crkNeedL
+                so.crkNeedL := x_crkNeedL
+                bool x_crkSkip = crkSkip
+                crkSkip := so.crkSkip
+                so.crkSkip := x_crkSkip
+                int x_crkSkipLeft = crkSkipLeft
+                crkSkipLeft := so.crkSkipLeft
+                so.crkSkipLeft := x_crkSkipLeft
+                float x_mNet0 = mNet0
+                mNet0 := so.mNet0
+                so.mNet0 := x_mNet0
+                float x_rNet0 = rNet0
+                rNet0 := so.rNet0
+                so.rNet0 := x_rNet0
+                float x_mPeak = mPeak
+                mPeak := so.mPeak
+                so.mPeak := x_mPeak
+                bool x_mStop = mStop
+                mStop := so.mStop
+                so.mStop := x_mStop
+                bool x_pLocked = pLocked
+                pLocked := so.pLocked
+                so.pLocked := x_pLocked
+                bool x_mRestPend = mRestPend
+                mRestPend := so.mRestPend
+                so.mRestPend := x_mRestPend
+                float x_crkPk = crkPk
+                crkPk := so.crkPk
+                so.crkPk := x_crkPk
+                bool x_exT1 = exT1
+                exT1 := so.exT1
+                so.exT1 := x_exT1
+                float x_exT1Stop = exT1Stop
+                exT1Stop := so.exT1Stop
+                so.exT1Stop := x_exT1Stop
+                float x_exT1Tight = exT1Tight
+                exT1Tight := so.exT1Tight
+                so.exT1Tight := x_exT1Tight
+                bool x_exT1Half = exT1Half
+                exT1Half := so.exT1Half
+                so.exT1Half := x_exT1Half
+                float x_exT1Tp1 = exT1Tp1
+                exT1Tp1 := so.exT1Tp1
+                so.exT1Tp1 := x_exT1Tp1
+                float x_exT1Tp2 = exT1Tp2
+                exT1Tp2 := so.exT1Tp2
+                so.exT1Tp2 := x_exT1Tp2
+                int x_exW = exW
+                exW := so.exW
+                so.exW := x_exW
+                int x_exLn = exLn
+                exLn := so.exLn
+                so.exLn := x_exLn
+                float x_baseRisk = baseRisk
+                baseRisk := so.baseRisk
+                so.baseRisk := x_baseRisk
+                float x_slNet = slNet
+                slNet := so.slNet
+                so.slNet := x_slNet
+                float x_mPnl = mPnl
+                mPnl := so.mPnl
+                so.mPnl := x_mPnl
+                bool x_dayOpen = dayOpen
+                dayOpen := so.dayOpen
+                so.dayOpen := x_dayOpen
+                bool x_crkPause = crkPause
+                crkPause := so.crkPause
+                so.crkPause := x_crkPause
+                bool x_pzLoss = pzLoss
+                pzLoss := so.pzLoss
+                so.pzLoss := x_pzLoss
+                if ph == 0
+                    evArm := false
+                    evArmL := false
+                    evFill := false
+                    evFillL := false
+                    evExit := false
+                    evWin := false
+                    evRes := na
+                    evMove := false
+                    evTp := false
+                    evSalv := false
+                    evTrig := ""
+                    evCancel := ""
+            curSlot := ph == 0 ? slot : 0
+        else
+            // ── 1. manage the live trade: stop first, then the final target, else stop moves (from the next bar) ──
+            if math.abs(st) == 2 and bar_index > fillBar
+                bool  isL     = st == 2
+                float d       = isL ? 1.0 : -1.0
+                // a print exactly at a level counts (the tolerance only absorbs float noise of the unrounded levels)
+                bool  stopHit = isL ? low <= stp + syminfo.mintick * 0.001 : high >= stp - syminfo.mintick * 0.001
+                bool  tgtHit  = isL ? high >= tF - syminfo.mintick * 0.001 : low <= tF + syminfo.mintick * 0.001
+                int   reached = (isL ? high >= t3 : low <= t3) ? 3 : (isL ? high >= t2 : low <= t2) ? 2 : (isL ? high >= t1 : low <= t1) ? 1 : 0
+                int   prevHit = tpHit
+                tpHit := math.max(tpHit, reached)
+                // best price after the fill; the fill bar and a stop bar add nothing (order inside a bar is unknown)
+                if not stopHit
+                    bestPx := isL ? math.max(bestPx, high) : math.min(bestPx, low)
+                if stopHit or tgtHit
+                    // a bar touching both counts as the stop
+                    bool  salv = not stopHit and trTrig == "sv"     // v4.9: the salvage target (the entry): 0R, not a win
+                    bool  win  = not stopHit and not salv
+                    float res  = win ? exitR : salv ? 0.0 : stp == stp0 ? -1.0 : d * (stp - lim) / trRisk
+                    if not trGhost
+                        dayRiskR   += res
+                        lossDirBlk := res < 0 ? (isL ? 1 : -1) : res > 0 ? 0 : lossDirBlk
+                        totR       += res
+                        dayR       += res
+                        totW       += win ? 1 : 0
+                        dayW       += win ? 1 : 0
+                        totL       += win ? 0 : 1
+                        dayL       += win ? 0 : 1
+                        lastRes    := (win ? "TP" + str.tostring(exitK) + " " : salv ? "SALVAGE " : "STOP ") + (res >= 0 ? "+" : "") + str.tostring(res, "0.00") + "R"
+                        evExit     := true
+                        evWin      := win
+                        evRes      := res
+                        evSalv     := salv
+                    else
+                        ghW += win ? 1 : 0
+                        ghL += win ? 0 : 1
+                        ghR += res
+                    lastExit := bar_index
+                    st       := 0
+                else
+                    if tpHit > prevHit
+                        float ns = stp
+                        if mv1On and tpHit >= 1
+                            ns := isL ? math.max(ns, lim + mv1R * trRisk) : math.min(ns, lim - mv1R * trRisk)
+                        if mv2On and tpHit >= 2
+                            ns := isL ? math.max(ns, lim + mv2R * trRisk) : math.min(ns, lim - mv2R * trRisk)
+                        if mv3On and tpHit >= 3
+                            ns := isL ? math.max(ns, lim + mv3R * trRisk) : math.min(ns, lim - mv3R * trRisk)
+                        if ns != stp
+                            stp    := ns
+                            evMove := not trGhost
+                        evTp := not trGhost
+                    // v4.9 BE / salvage trigger: only the first acts in a trade; both on one bar: the extreme nearer the open came first (from the next bar)
+                    if trTrig == "" and (beOn or svOn)
+                        float beL = lim + d * beR * trRisk
+                        float svL = lim - d * svR * trRisk
+                        bool  beH = beOn and (isL ? high >= beL - syminfo.mintick * 0.001 : low <= beL + syminfo.mintick * 0.001)
+                        bool  svH = svOn and (isL ? low <= svL + syminfo.mintick * 0.001 : high >= svL - syminfo.mintick * 0.001)
+                        if beH and svH
+                            bool hiFirst = math.abs(high - open) < math.abs(open - low)
+                            if hiFirst == isL
+                                svH := false
+                            else
+                                beH := false
+                        if beH
+                            trTrig := "be"
+                            evTrig := trGhost ? "" : "be"
+                            float nb = isL ? math.max(stp, lim) : math.min(stp, lim)
+                            if nb != stp
+                                stp    := nb
+                                evMove := not trGhost
+                        else if svH
+                            trTrig := "sv"
+                            evTrig := trGhost ? "" : "sv"
+                            tF     := lim
+                            evMove := not trGhost
+
+            // ── 2. manage the armed setup: fill (limit touch, or the next bar's open for market entries) or expiry ──
+            if math.abs(st) == 1 and bar_index > armBar
+                bool isL     = st == 1
+                // a print exactly at the limit fills (the tolerance only absorbs float noise of the unrounded level)
+                bool touched = trMkt ? true : isL ? low <= lim + syminfo.mintick * 0.001 : high >= lim - syminfo.mintick * 0.001
+                if touched and dayFills < maxFills
+                    st       := isL ? 2 : -2
+                    fillBar  := bar_index
+                    lastFill := bar_index
+                    lastDir  := isL ? 1 : -1
+                    tpHit    := 0
+                    trTrig   := ""
+                    dayFills += 1
+                    bestPx   := lim
+                    if not trGhost
+                        evFill  := true
+                        evFillL := isL
+                    // the fill bar also trading through the stop is an immediate loss
+                    if isL ? low <= stp + syminfo.mintick * 0.001 : high >= stp - syminfo.mintick * 0.001
+                        if not trGhost
+                            dayRiskR   += fillBarStopR ? -1.0 : 0.0
+                            lossDirBlk := isL ? 1 : -1
+                            totR       += -1.0
+                            dayR       += -1.0
+                            totL       += 1
+                            dayL       += 1
+                            lastRes    := "STOP -1.00R"
+                            evExit     := true
+                            evWin      := false
+                            evRes      := -1.0
+                        else
+                            ghL += 1
+                            ghR += -1.0
+                        lastExit := bar_index
+                        st       := 0
+                else if bar_index - armBar >= f_slotWin() and barstate.isconfirmed
+                    // expiry is final only at the close: on the live bar the limit can still fill until then
+                    st := 0
+                    if not trGhost
+                        evCancel := "EXPIRED"
+
+            // ── 3. arm a new setup on a confirmed displacement candle ──
+            // no new setup on the exit bar itself, then the cooldown
+            bool  cooled  = na(lastExit) or bar_index - lastExit >= math.max(cooldownBars, 1)
+            dayOpen := dayStopR <= 0 or dayRiskR > -dayStopR
+            // strong order block setup of this leg's zone timeframe (this bar's newest signal that passed the filters): a limit at the FVG edge,
+            // the stop at the zone's far edge; a newer signal replaces a waiting limit; never while the leg's trade is live
+            bool canArm = barstate.isconfirmed and warm and dayOk and hourOk and kzOk and math.abs(st) != 2 and cooled and dayFills < maxFills and dayOpen and atr > 0
+            int  zk     = LEG.get(curSlot)
+            int  zSig   = zk >= 0 ? sgD.get(zk) : 0
+            if canArm and zSig != 0
+                bool  zIsL  = zSig == 1
+                float zD    = zIsL ? 1.0 : -1.0
+                float zEnt  = sgE.get(zk)
+                float zStp  = sgS.get(zk)
+                float zRisk = zD * (zEnt - zStp)
+                if zRisk >= syminfo.mintick and math.round_to_mintick(zStp) != math.round_to_mintick(zEnt)
+                    if math.abs(st) == 1 and not trGhost
+                        evCancel := "REPLACED"
+                    st      := zIsL ? 1 : -1
+                    armBar  := bar_index
+                    lim     := zEnt
+                    stp     := zStp
+                    stp0    := zStp
+                    trRisk  := zRisk
+                    trHalf  := false
+                    trGhost := false
+                    trSkip  := ""
+                    trMkt   := false
+                    trSrc   := zk + 1
+                    t1      := lim + zD * tp1R * zRisk
+                    t2      := lim + zD * tp2R * zRisk
+                    t3      := lim + zD * tp3R * zRisk
+                    t4      := lim + zD * tp4R * zRisk
+                    tF      := exitK == 1 ? t1 : exitK == 2 ? t2 : exitK == 3 ? t3 : t4
+                    evArm   := true
+                    evArmL  := zIsL
+            if evExit
+                float sd = lastDir == 1 ? 1.0 : -1.0
+                for k = 1 to 4
+                    float lvl = k == 1 ? t1 : k == 2 ? t2 : k == 3 ? t3 : t4
+                    if evWin ? k <= exitK : (k < exitK and sd * (bestPx - lvl) >= -syminfo.mintick * 0.001)
+                        array.set(tpHitN, k - 1, array.get(tpHitN, k - 1) + 1)
+                if evSalv
+                    svN += 1
+                else if not evWin and stp != stp0
+                    if evRes == 0.0
+                        beN += 1
+                    else if evRes > 0.0
+                        lkN += 1
+            if evCancel != "" or evFill
+                line.delete(limLine)
+                limLine := na
+            if evArm and showMarks
+                line.delete(limLine)
+                limLine := line.new(bar_index, lim, bar_index + f_slotWin(), lim, color = limitCol, style = line.style_dashed, width = 2)
+            if evFill and showMarks
+                gBox  := box.new(bar_index, math.max(lim, tF), bar_index, math.min(lim, tF), border_color = tgtBorder, border_width = boxBorderW, bgcolor = tgtFill)
+                rBox  := box.new(bar_index, math.max(lim, stp0), bar_index, math.min(lim, stp0), border_color = stopBorder, border_width = boxBorderW, bgcolor = stopFill)
+                eLine := line.new(bar_index, lim, bar_index, lim, color = entryCol, width = 2)
+                array.push(drawnBoxes, gBox)
+                array.push(drawnBoxes, rBox)
+                array.push(drawnLines, eLine)
+                l1 := f_tpLine(t1, 1)
+                l2 := f_tpLine(t2, 2)
+                l3 := f_tpLine(t3, 3)
+                // keep the last maxDrawn trades whole inside the 500-object limits
+                while array.size(drawnBoxes) > 2 * maxDrawn
+                    box.delete(array.shift(drawnBoxes))
+                // each trade draws exitK lines: the entry line plus one TP line per target before the final exit
+                while array.size(drawnLines) > exitK * maxDrawn
+                    line.delete(array.shift(drawnLines))
+                drawOn := true
+            else if drawOn
+                box.set_right(gBox, bar_index)
+                box.set_right(rBox, bar_index)
+                line.set_x2(eLine, bar_index)
+                if not na(l1)
+                    line.set_x2(l1, bar_index)
+                if not na(l2)
+                    line.set_x2(l2, bar_index)
+                if not na(l3)
+                    line.set_x2(l3, bar_index)
+            if evExit
+                drawOn := false
+            if newDay
+                dayPnl   := 0.0
+                dayBlock := false
+                paused   := pauseLeft > 0
+                if pauseLeft > 0
+                    pauseLeft -= 1
+            // Crooks C skip rule: a new day in the time zone of DAYS AND HOURS while trading is paused; counted days (the ticked days with Trade Only On The
+            // Ticked Days, else Monday-Friday, or every day) end the pause; the day the count reaches 0 is still skipped (counted before this bar's booking)
+            if udNew and crkSkip
+                if crkSkipLeft <= 0
+                    crkSkip := false
+                else if crkPrAll or (dayOn ? dayOk : (udDow >= dayofweek.monday and udDow <= dayofweek.friday))
+                    crkSkipLeft -= 1
+
+            // monthly profit lock: a new calendar month in the time zone of DAYS AND HOURS (its closed trades count from this bar on)
+            if mNew
+                mNet0   := gridOn ? slNet : netPrev
+                mPeak   := 0.0
+                mStop   := false
+                pLocked := false
+                if mRestart
+                    mRestPend := true
+
+            // ── 1. what the broker emulator did on this bar ──
+            float newPnl    = curSlot == 0 ? cpA : curSlot == 1 ? cpB : cpC
+            bool  closedNew = curSlot == 0 ? ccA : curSlot == 1 ? ccB : ccC
+            exPnl += newPnl
+            slNet += newPnl
+            // Rule C: once per candle, after all of this candle's closed trades (partials included)
+            if closedNew
+                carried := math.max(0.0, carried - newPnl)
+            float pos = gridOn ? (curSlot == 0 ? posA : curSlot == 1 ? posB : posM) : strategy.position_size
+            slAvg := curSlot == 0 ? avgA : curSlot == 1 ? avgB : avgC
+            bool exNewPos = exState == 1 and pos != 0
+            if exNewPos
+                exState := 2
+            bool exClosed = (exState == 1 and pos == 0 and closedNew) or (exState == 2 and pos == 0)
+            if closedNew and exState == 2 and pos != 0
+                exPartDone := math.abs(exQty) - math.abs(pos)
+                // Crooks TP1 rule: the TP1 half is booked, the rest's stop moves to the entry (from the next bar)
+                if exT1 and not exT1Half and exPartDone > 0
+                    exT1Half := true
+                    f_setExits(exL, true)
+
+            // ── 2. an executed trade has closed: streaks, pauses and loss recovery ──
+            if exClosed
+                bool win = exPnl > 0
+                // only comparable when no partial was taken and the exit is the engine exit of the setup the strategy took
+                if evExit and pp1 + pp2 + pp3 == 0 and not exT1 and not na(exArm) and armBar == exArm and win != (evRes > 0)
+                    diffN += 1
+                dayPnl  += exPnl
+                exW     += win ? 1 : 0
+                exLn    += win ? 0 : 1
+                lossRow := win ? 0 : lossRow + 1
+                winRow  := win ? winRow + 1 : 0
+                if lStopOn and lossRow >= lStopN
+                    dayBlock := true
+                if wStopOn and winRow >= wStopN
+                    dayBlock := true
+                if pauseOn and lossRow >= pauseN
+                    dayBlock  := true
+                    pauseLeft := pauseDays
+                    lossRow   := 0
+                if win
+                    recPool   := math.max(0.0, recPool - exPnl)
+                    recLosses := recPool > 0 ? recLosses : 0
+                    dUnits    := math.max(1, dUnits - 1)
+                    rdUnits   += 1
+                    parWins   := parWins + 1 >= parN ? 0 : parWins + 1
+                    if array.size(labSeq) > 0
+                        array.shift(labSeq)
+                    if array.size(labSeq) > 0
+                        array.pop(labSeq)
+                    if array.size(labSeq) == 0
+                        labSeq := array.from(1.0, 2.0, 3.0)
+                else
+                    recPool   += -exPnl
+                    recLosses += 1
+                    dUnits    += 1
+                    rdUnits   := math.max(1, rdUnits - 1)
+                    parWins   := 0
+                    float used = array.size(labSeq) > 1 ? array.first(labSeq) + array.last(labSeq) : array.first(labSeq)
+                    array.push(labSeq, used)
+                oscP += exPnl
+                if oscP >= (sizeBy == SB_PROFIT ? exBaseWin : exBase)    // v5.0: with Profit the cycle goal is one base win (v5.1: the trade's own)
+                    oscU := 1
+                    oscP := 0.0
+                else if win
+                    oscU += 1
+                // Crooks: losses add to the loss to win back, wins reduce it; a new cycle when it is all back, less than a cent left (A, D: also when a recovery trade wins; C keeps a leftover)
+                bool crkLast = crkP == 1     // this recovery trade went for the last part of the loss (Crooks C over N wins)
+                crkL := math.max(0.0, crkL - exPnl)
+                crkPk := math.max(crkPk, f_net() - rNet0) // v4.5 Crooks J, v4.6 ladder: the highest closed profit (v4.8: since the monthly restart)
+                bool xNew = false                                    // v5.2 Crooks X: the loss is the gap to the level; a win into another step: N parts again
+                if recMode == L_CRX
+                    float nrA = f_net() - rNet0
+                    crkL := f_xTarget(nrA)
+                    xNew := win and f_xIdx(nrA - exPnl) != f_xIdx(nrA)
+                if recMode == L_CRG                                  // v4.5 Crooks G: never more than X x base to win back (v4.6: the ladder's base)
+                    [gOn, gGuard, gB, gC] = f_lad(exBase)
+                    crkL := math.min(crkL, crkGX * gB)
+                bool crkNew = crkL < 0.01 or ((recMode == L_CRA or recMode == L_CRD) and win and crkRec)
+                if not crkNew
+                    crkN += 1
+                    crkP := not win ? (recMode == L_CRL ? f_lParts() : crkNp) : crkRec ? math.max(1, crkP - 1) : crkP    // Crooks C over N wins: a loss starts the parts again after the next win (v5.0 L: from the drawdown)
+                    if xNew
+                        crkP := crkNp                                // v5.2 Crooks X: a new step is won back in N trades
+                    if crkPart == CPS_FIXED and crkCFam              // v5.3: the recovery part fixed at the first win
+                        if not win
+                            crkFx := 0.0
+                        else
+                            if xNew
+                                crkFx := 0.0
+                            if crkRec and crkLast and not xNew       // the last part won: a leftover below the base amount is forgotten, else one more trade for it
+                                if crkL < (sizeBy == SB_PROFIT ? exBaseWin : exBase)
+                                    crkNew := true
+                                else
+                                    crkFx := crkL
+                                    crkP  := 1
+                            else if crkFx <= 0
+                                crkFx := crkL / crkP
+                    // Crooks C rule after N losing recovery trades in a row
+                    if crkPrOn
+                        if crkWait
+                            crkWW := win ? crkWW + 1 : 0
+                            if crkWW >= crkPrM                // M wins in a row end the wait ...
+                                crkWait  := false
+                                crkWW    := 0
+                                crkNeedL := true
+                        else if crkNeedL and not win          // ... then a loss: the trade after the next win is the recovery trade
+                            crkNeedL := false
+                        if crkRec and win
+                            crkF := 0
+                            if crkPr == CPR_PCT and crkLast   // the % went for is back, the rest is forgotten
+                                crkNew := true
+                        else if crkRec
+                            crkF += 1
+                            if crkF >= crkPrN
+                                crkF := 0
+                                if crkPr == CPR_FORGET or crkPr == CPR_PCT
+                                    crkNew := true
+                                else if crkPr == CPR_WAIT
+                                    crkWait  := true
+                                    crkWW    := 0
+                                    crkNeedL := false
+                                else if crkPr == CPR_SKIP
+                                    crkSkip     := true
+                                    crkSkipLeft := crkPrD
+                                    crkNew      := crkPrForget
+                if crkNew                    // a new cycle at the base risk
+                    crkL     := 0.0
+                    crkFx    := 0.0
+                    crkN     := 0
+                    crkP     := crkNp
+                    crkF     := 0
+                    crkWait  := false
+                    crkWW    := 0
+                    crkNeedL := false
+                crkW   := win
+                pzLoss := not win
+                if exRisk0 > 0                                       // v5.4: the trade's R, the closed profit after it, 1-3-2-6, Cooling-off
+                    array.push(mmRa, exPnl / exRisk0)
+                    if array.size(mmRa) > 200
+                        array.shift(mmRa)
+                if array.size(mmEqA) == 0
+                    array.push(mmEqA, 0.0)
+                array.push(mmEqA, f_net() - rNet0)
+                if array.size(mmEqA) > 200
+                    array.shift(mmEqA)
+                mmS1326 := win ? (mmS1326 + 1) % 4 : 0
+                if win
+                    mmLossRow := 0
+                else
+                    mmLossRow += 1
+                    if mmLossRow >= math.max(1, mmCoolL)
+                        mmCoolLeft := math.max(0, mmCoolN)
+                        mmLossRow  := 0
+                crkRec := false
+                exT1     := false
+                exT1Half := false
+                exState := 0
+                exPnl   := 0.0
+                exArm   := na
+                f_cancelSlot()
+
+            // ── monthly restart of the loss recovery (once no trade or entry order of the old month is left) and the monthly locks ──
+            if mRestPend and exState == 0 and pos == 0
+                mRestPend   := false
+                recPool     := 0.0
+                recLosses   := 0
+                dUnits      := 1
+                carried     := 0.0
+                labSeq      := array.from(1.0, 2.0, 3.0)
+                parWins     := 0
+                rdUnits     := 1
+                oscU        := 1
+                oscP        := 0.0
+                crkL        := 0.0
+                crkFx       := 0.0
+                crkN        := 0
+                crkW        := false
+                crkP        := crkNp
+                crkF        := 0
+                crkWait     := false
+                crkWW       := 0
+                crkNeedL    := false
+                crkSkip     := false
+                crkSkipLeft := 0
+                mmS1326     := 0
+                mmLossRow   := 0
+                mmCoolLeft  := 0
+                array.clear(mmEqA)                  // v5.4: the balance average starts again
+                rNet0       := f_net()   // v4.8: the profit ladder, Crooks J and Rule C split count from here; a hard-cap stop ends
+                crkPk       := 0.0
+                capStop     := false
+                pzLoss      := false
+            // this month's closed profit (costs included): stop for the month at the lock amount, or when it falls back to the locked part of its high
+            mPnl := f_net() - mNet0
+            if mLockOn and mPnl >= mLockAmt
+                mStop := true
+            if pLockOn
+                mPeak := math.max(mPeak, mPnl)
+                if mPnl >= pLockAt
+                    pLocked := true
+                if pLocked and mPnl <= pLockPct / 100.0 * mPeak
+                    mStop := true
+
+            // ── 3. follow the engine (only the setup the strategy took) ──
+            bool exMine = not na(exArm) and armBar == exArm
+            if exNewPos and not evFill
+                // the emulator filled but the engine did not (should not happen): close it, the engine wins
+                f_closeSlot("Engine: no fill")
+                missN += 1
+            if exState == 1 and evCancel != ""
+                f_cancelSlot()
+                exState := 0
+                exArm   := na
+            if evFill and exState == 1 and pos == 0 and not exClosed
+                // the engine filled but the emulator did not (should not happen): drop the order, the engine wins
+                f_cancelSlot()
+                exState := 0
+                exArm   := na
+                missN   += 1
+            if exState == 2 and exMine and (evFill or evMove)
+                f_setExits(exL, true)
+            // the engine exited: never stay in (with earn-back only a target win may run on to the extended target; a Crooks TP1-rule trade runs its rest to TP2)
+            if evExit and exState == 2 and exMine and (not earnBack or not evWin) and not (exT1 and (evWin or exT1Half))
+                f_closeSlot("Engine exit")
+
+            // Crooks TP1 rule: stop choices that move the stop at a candle close (before the TP1 half is booked); the new stop acts from the next bar
+            if exState == 2 and exT1 and not exT1Half and pos != 0 and (crkT1Stop == T1S_FILL or crkT1Stop == T1S_PT or crkT1Stop == T1S_PBE)
+                float t1Apx  = f_avgPx()
+                bool  t1Prof = exL ? close > t1Apx : close < t1Apx
+                float t1New  = crkT1Stop == T1S_FILL or (crkT1Stop == T1S_PT and t1Prof) ? exT1Tight : crkT1Stop == T1S_PBE and t1Prof ? (exL ? f_floorTick(t1Apx + syminfo.mintick * 0.001) : f_ceilTick(t1Apx - syminfo.mintick * 0.001)) : exT1Stop
+                if exL ? t1New > exT1Stop : t1New < exT1Stop
+                    exT1Stop := t1New
+                    f_setExits(exL, true)
+
+            // ── 4. force-close time / weekend start / news: close the position, cancel a working entry ──
+            if flatNow and pos != 0
+                f_closeSlot(fcNow ? "Force close" : wkndStart ? "Weekend" : "News")
+            if exState == 1 and (flatNow or newsBlock)
+                f_cancelSlot()
+                exState := 0
+                exArm   := na
+
+            // ── 5. take the engine's new setup ──
+            crkPause := crkPrOn and crkPr == CPR_SKIP and crkSkip     // Crooks C skip rule: trading paused
+            if evArm
+                sigN += 1
+                bool  isL = evArmL
+                float d   = isL ? 1.0 : -1.0
+                float rp  = trRisk
+                // the base risk of this trade: Fixed $ risk, the Fixed lots' stop-out loss (commission and spread included), or % of the equity
+                // v5.0: with Profit the base and the amounts a rule adds are wins at the final TP; Risk: / 1. v5.1: a win per $ of risk WITH the costs
+                float pD  = sizeBy == SB_PROFIT ? f_pD(rp) : 1.0
+                float pXR = sizeBy == SB_PROFIT ? pD : exitR      // Exact and the Crooks recovery divide by it (Risk: the final TP's R)
+                baseRisk := sizeMode == SZ_LOT ? baseLot * unitsPer * (rp * syminfo.pointvalue * fx + costUnit) : sizeMode == SZ_PCT ? math.max(0.0, strategy.equity) * eqPct / 100.0 / pD : baseRiskIn / pD
+                // risk $ for this trade: base + loss recovery, capped
+                float add = recMode == L_ALL ? recPool / pD : recMode == L_SPLIT ? recPool / recN / pD : recMode == L_PART ? recPool * recPct / 100.0 / pD : recMode == L_EXACT ? recPool / pXR : recMode == L_STEP ? recStep * recLosses / pD : 0.0
+                // Fibonacci number for the current losing run: 1, 1, 2, 3, 5 ...
+                float fa = 1.0
+                float fb = 1.0
+                if recLosses > 1
+                    for k = 2 to recLosses
+                        float fc = fa + fb
+                        fa := fb
+                        fb := fc
+                // Rule C split: base steps up with total closed profit (step amount / parts)
+                float prof     = f_net() - rNet0     // v4.8: since the monthly restart
+                float stepBase = 0.0
+                if prof >= 1000
+                    int kk = int(math.floor((prof - 1000) / 500))
+                    stepBase := (1000.0 + 500.0 * kk) / (8 + kk)
+                else if prof >= 500
+                    stepBase := 500.0 / 5
+                else if prof >= 200
+                    stepBase := 200.0 / 3
+                float baseC = recMode == L_CS ? math.max(baseRisk, capOn ? math.min(stepBase / pD, hardCap) : stepBase / pD) : baseRisk
+                float labU  = array.size(labSeq) > 1 ? array.first(labSeq) + array.last(labSeq) : array.first(labSeq)
+                int   oscNeed = int(math.max(1, math.ceil(((sizeBy == SB_PROFIT ? baseRisk * pD : baseRisk) - oscP) / (baseRisk * pXR))))   // v5.0: Profit: the goal is one base win
+                // Crooks: trades 1 and 2 of a cycle risk the base, then trades 3, 5, 7 ... are recovery trades (C: the trade after a win; D: 3, 6, 9 ...)
+                // TP1 rule (Final Exit At TP1, or any with crkT1Any): the part p closed at TP1 banks the recovery amount, the rest runs to TP2; the size is
+                // the one whose stop-out at t1D loses exactly that amount: p x TP1 - (1 + p) x costs from the entry (half: TP1 / 2 - 1.5 x costs), on the tick grid toward the entry
+                float pvf   = syminfo.pointvalue * fx
+                float eP    = f_entryPx(isL)
+                float t1P   = crkT1Pct / 100.0
+                float t1D   = pvf > 0 ? t1P * tp1R * rp - (1.0 + t1P) * costUnit / pvf : 0.0
+                float t1S   = isL ? f_ceilTick(eP - t1D) : f_floorTick(eP + t1D)
+                [ladOn, ladGuard, ladB, ladC] = f_lad(baseRisk)                // v4.6 profit ladder (the TP1 rule is off while the start guard acts)
+                bool  kZone = recMode == L_CRK and f_net() - rNet0 < 0    // v5.0 Crooks K below the start (no TP1 rule there)
+                bool  t1Ok  = crkT1On and (exitK == 1 or crkT1Any) and f_crkRecNext() and t1D > 0 and not ladGuard and not kZone and (isL ? eP - t1S : t1S - eP) >= syminfo.mintick * 0.5
+                // the stop before TP1 (Crooks TP1 Rule: Stop Before TP1): the size stays the one whose TP1 part banks the amount, the stop-out loss is t1Mul x the amount
+                float t1K   = crkT1Stop == T1S_K45 ? 0.45 : 0.6
+                float t1S0  = crkT1Stop == T1S_TIGHT ? t1S : crkT1Stop == T1S_K45 or crkT1Stop == T1S_K60 ? (isL ? f_ceilTick(eP - t1K * rp) : f_floorTick(eP + t1K * rp)) : f_stopPx(isL)
+                float t1Per = math.abs(eP - t1S) * pvf + costUnit
+                float t1Mul = t1Ok and t1Per > 0 ? (math.abs(eP - t1S0) * pvf + costUnit) / t1Per : 1.0
+                float crkX  = (crkCFam and crkPart == CPS_FIXED and crkFx > 0 ? math.min(crkFx, crkL) : crkL / (recMode == L_CRB ? cSplit : crkCFam ? crkP : 1)) * (crkPrOn and crkPr == CPR_PCT ? crkPrPct / 100.0 : 1.0)   // v5.3: the fixed part
+                bool  crkRn = f_crkRecNext()
+                // v4.5 Crooks F / H / I / J: the most a recovery trade risks (F / H / I: its real stop-out loss, a wider TP1-rule stop included);
+                // Crooks E / I: while a loss waits for a win, the small lot (its stop-out loss incl. costs), or the base if that is smaller
+                float eLots = math.ceil(math.max(crkELot, stepLots) / stepLots - 1e-9) * stepLots
+                float eRisk = eLots * unitsPer * (rp * syminfo.pointvalue * fx + costUnit)
+                float kLots = math.ceil(math.max(ckLots, stepLots) / stepLots - 1e-9) * stepLots      // v5.0 Crooks K: the careful lots and their stop-out loss
+                float kRisk = kLots * unitsPer * (rp * syminfo.pointvalue * fx + costUnit)
+                float crkR  = f_crkRule(recMode == L_CRL ? f_lBase(baseRisk, pD) : baseRisk, crkX, crkRn, t1Ok, t1Mul, eRisk, pXR)   // v5.0 Crooks L: the base grows at a new best
+                // v4.6 profit ladder: the rule at the ladder's base, the extra risk paid only from the cushion; back at the start, the 0.01 lot
+                if ladOn
+                    crkR := ladGuard ? math.min(baseRisk, eRisk) : math.min(f_crkRule(ladB, crkX, crkRn, t1Ok, t1Mul, eRisk, pXR), crkR + ladGam * ladC / t1Mul)
+                // v5.0 Crooks K below the start: after a win the careful size, after a loss the Crooks E / I lot
+                if kZone
+                    crkR := crkW ? (ckMode == CK_USD ? ckUsd / pD : ckMode == CK_PCT ? baseRisk * ckPct / 100.0 : kRisk) : math.min(baseRisk, eRisk)
+                float rUsd = recMode == L_LAB ? baseRisk * labU : recMode == L_GMART ? baseRisk * math.pow(recMult, recLosses) + baseRisk * recLosses : recMode == L_PAR ? baseRisk * math.pow(2, parWins) : recMode == L_RDALE ? baseRisk * rdUnits : recMode == L_DELAY ? (recLosses >= delayN ? baseRisk + recPool / recN / pD : baseRisk) : recMode == L_EQPCT ? strategy.equity * eqPct / 100.0 / pD : recMode == L_OSC ? baseRisk * math.min(oscU, oscNeed) : recMode == L_MART ? baseRisk * math.pow(recMult, recLosses) : recMode == L_FIB ? baseRisk * (recLosses == 0 ? 1.0 : fb) : recMode == L_DALE ? baseRisk * dUnits : recMode == L_C or recMode == L_CS ? math.max(baseC, carried / cSplit / pD) : recMode == L_CRA or recMode == L_CRB or recMode == L_CRD or crkCFam ? crkR : recMode == L_PZ ? (pzLoss ? math.min(baseRisk, eRisk) : baseRisk) : baseRisk + add
+                // v5.4 money rules (closed balance E, the closed profit since the start nR, the best crkPk, the drawdown from the best)
+                bool  mmOn = recMode == L_KELLY or recMode == L_1326 or recMode == L_EQF or recMode == L_DDCUT or recMode == L_COOL or recMode == L_C1 or recMode == L_C2 or recMode == L_C3 or recMode == L_C4 or recMode == L_C5
+                if mmOn
+                    float mE   = strategy.initial_capital + strategy.netprofit
+                    float mNr  = f_net() - rNet0
+                    float mSt0 = mE - mNr
+                    float mDd  = crkPk > mNr and mSt0 + crkPk > 0 ? (crkPk - mNr) / (mSt0 + crkPk) : 0.0
+                    float mMl  = eRisk > 0 ? eRisk : baseRisk
+                    float mMa  = f_mmMA()
+                    float mU   = mmS1326 == 0 ? 1.0 : mmS1326 == 1 ? 3.0 : mmS1326 == 2 ? 2.0 : 6.0
+                    float mBrk = baseRisk * math.min(1.0, mSt0 > 0 ? mE / mSt0 : 1.0) * (mDd < mmDd2 / 100.0 ? 0.5 : 0.25)
+                    rUsd := recMode == L_KELLY ? f_mmKelly(baseRisk, mE, mMl) : recMode == L_1326 ? baseRisk * mU : recMode == L_EQF ? baseRisk * (mNr >= mMa - 1e-9 ? 1.0 : mmEqLow) :
+                             recMode == L_DDCUT ? baseRisk * (mDd < mmDd1 / 100.0 ? 1.0 : mDd < mmDd2 / 100.0 ? 0.5 : 0.25) : recMode == L_COOL ? baseRisk :
+                             recMode == L_C1 ? (mNr >= 0 and mDd < mmDd1 / 100.0 ? baseRisk * math.pow(2, parWins) : mBrk) : recMode == L_C2 ? (mNr >= 0 ? baseRisk * mU : math.min(baseRisk, mMl)) :
+                             recMode == L_C3 ? mE * mmC3Pct / 100.0 / pD * (mNr >= mMa - 1e-9 ? 1.0 : mmEqLow) : recMode == L_C4 ? f_mmKelly(baseRisk, mE, mMl) * (mDd >= mmDd1 / 100.0 ? 0.5 : 1.0) :
+                             mNr >= 0 ? baseRisk + math.min(recPool / math.max(1, recN) / pD, mmC5Share / 100.0 * mNr) : mBrk
+                    if recMode == L_C1 or recMode == L_C2 or recMode == L_C3 or recMode == L_C4 or recMode == L_C5
+                        rUsd := math.min(rUsd, mmCap / 100.0 * mE)   // the combinations: never more than Cap % of the equity
+                // hard cap, only for a signal that can be taken (with a trade still open its result is not booked yet: no restart or stop on that)
+                float oPos   = curSlot == 0 ? posB : posA      // v6.0 true grid: one net position on TradingView: the other slots' positions now, or their working entries
+                float oPos2  = curSlot == 2 ? posB : posM      // (during a slot's pass the other two slots' states are in sb and sc)
+                bool oppSkip = gridOn and ((oPos != 0 and (oPos > 0) != isL) or (oPos2 != 0 and (oPos2 > 0) != isL) or (sb.exState == 1 and sb.exL != isL) or (sc.exState == 1 and sc.exL != isL))
+                bool preSkip = exState != 0 or pos != 0 or oppSkip or newsBlock or flatNow or capStop or paused or dayBlock or crkPause or mStop
+                bool coolSkip = recMode == L_COOL and mmCoolLeft > 0 and not preSkip   // v5.4: a signal skipped by the cooling-off
+                if coolSkip
+                    mmCoolLeft -= 1
+                    preSkip := true
+                if capOn and rUsd * t1Mul > hardCap and not preSkip
+                    if capAction == CAP_STOP
+                        capStop := true
+                    else if capAction == CAP_RESET
+                        recPool   := 0.0
+                        recLosses := 0
+                        dUnits    := 1
+                        carried   := 0.0
+                        labSeq    := array.from(1.0, 2.0, 3.0)
+                        parWins   := 0
+                        rdUnits   := 1
+                        oscU      := 1
+                        oscP      := 0.0
+                        crkL      := 0.0
+                        crkFx     := 0.0
+                        crkN      := 0
+                        crkW      := false
+                        crkP      := crkNp
+                        crkF      := 0
+                        crkWait   := false
+                        crkWW     := 0
+                        crkNeedL  := false
+                        mmS1326   := 0
+                        mmLossRow := 0
+                        mmCoolLeft := 0
+                        pzLoss    := false
+                        rUsd      := math.min(baseC, hardCap)
+                    else
+                        rUsd := hardCap / t1Mul
+                t1Ok := t1Ok and f_crkRecNext()       // a cap restart makes it trade 1 of a new cycle
+                // stop-out loss per unit incl. costs, so the $ risk (and the hard cap) covers them
+                float perUnit = (t1Ok ? math.abs(eP - t1S) : rp) * syminfo.pointvalue * fx + costUnit
+                float perLoss = t1Ok ? math.abs(eP - t1S0) * pvf + costUnit : perUnit     // the real stop-out loss per unit (a wider TP1-rule stop)
+                float q       = perUnit > 0 ? rUsd / perUnit : 0.0
+                // leverage: position value may not exceed equity x leverage
+                float unitVal = lim * syminfo.pointvalue * fx
+                if leverage > 0 and unitVal > 0
+                    q := math.min(q, strategy.equity * leverage / unitVal)
+                float qRaw  = q
+                float qDown = math.floor(q / unitsPer / stepLots + 1e-9) * stepLots * unitsPer
+                float qNear = math.round(q / unitsPer / stepLots + 1e-9) * stepLots * unitsPer
+                // to the nearest step only while the stop-out loss stays inside the hard cap and the size inside the leverage limit
+                bool  nearOk = lotRound == RND_NEAR and qNear > qDown and not (capOn and qNear * perLoss > hardCap) and not (leverage > 0 and unitVal > 0 and qNear > strategy.equity * leverage / unitVal)
+                q := nearOk ? qNear : qDown
+                if q <= 0 and qRaw > 0
+                    if smallMode == SMALL_FRAC
+                        q := qRaw
+                    else if smallMode == SMALL_MIN
+                        float qMin = stepLots * unitsPer
+                        q := (capOn and qMin * perLoss > hardCap) or (leverage > 0 and unitVal > 0 and qMin > strategy.equity * leverage / unitVal) ? 0.0 : qMin
+                skipWhy := coolSkip ? "cooling-off" : oppSkip ? "opposite to the other setup's trade" : exState != 0 or pos != 0 ? "still in a trade" : newsBlock or flatNow ? "news / force-close" : capStop ? "hard cap stop" : paused ? "paused" : dayBlock ? "streak stop" : crkPause ? "Crooks C pause" : mStop ? "monthly lock" : na(q) or q <= 0 ? "size 0" : ""
+                if skipWhy == ""
+                    f_cancelSlot()
+                    exL       := isL
+                    exQty     := q
+                    exRiskUsd := q * perLoss
+                    exBase    := baseRisk
+                    exBaseWin := sizeBy == SB_PROFIT ? baseRisk * pD : baseRisk
+                    exRisk0   := rUsd
+                    exCostPx  := earnBack and syminfo.pointvalue * fx > 0 ? costUnit / (syminfo.pointvalue * fx) : 0.0
+                    exPnl     := 0.0
+                    exArm     := bar_index
+                    exPartDone := 0.0
+                    crkRec    := f_crkRecNext()
+                    exT1      := t1Ok
+                    exT1Stop  := t1S0
+                    exT1Tight := t1S
+                    exT1Half  := false
+                    exT1Tp1   := t1
+                    exT1Tp2   := t2
+                    string eid = f_eid(isL)
+                    strategy.entry(eid, isL ? strategy.long : strategy.short, qty = q, limit = f_entryPx(isL))
+                    // stop only until the engine confirms the fill: the engine takes no target on the fill bar
+                    f_setExits(isL, false)
+                    exState := 1
+                    takenN  += 1
+                else
+                    skipN += 1
+
+
+plotshape(showMarks and ((evFill and evFillL) or (gridOn and ((sb.evFill and sb.evFillL) or (sc.evFill and sc.evFillL)))), "Long Fill", shape.triangleup, location.belowbar, color = markCol, size = size.tiny)
+plotshape(showMarks and ((evFill and not evFillL) or (gridOn and ((sb.evFill and not sb.evFillL) or (sc.evFill and not sc.evFillL)))), "Short Fill", shape.triangledown, location.abovebar, color = markColS, size = size.tiny)
+
+// ═══════════════════════════════════════ TABLE ════════════════════════════════════════
+
+f_px(float p) => str.tostring(p, format.mintick)
+f_usd(float v) => (v < 0 ? "-$" : "$") + str.tostring(math.abs(v), "#,##0.00")
+f_pos(string s) =>
+    switch s
+        "Top Left"     => position.top_left
+        "Bottom Right" => position.bottom_right
+        "Bottom Left"  => position.bottom_left
+        => position.top_right
+// a leg's zone timeframe name
+f_legName(int s) =>
+    int zk = LEG.get(s)
+    zk < 0 ? "-" : zk == 4 ? timeframe.period + " (chart)" : TFN.get(zk)
+// v7.0 one grid slot's line in the table: its state, trade, closed profit and wins / losses
+f_slotTxt(Slot x) => (x.st == 2 ? "LONG ACTIVE" : x.st == -2 ? "SHORT ACTIVE" : x.st == 1 ? "BUY ARMED" : x.st == -1 ? "SELL ARMED" : "SCANNING") + (x.exState == 2 ? " · in trade " + str.tostring(x.exQty / unitsPer, "#,##0.##") + " lots" : x.exState == 1 ? " · order working" : "") + " · net " + f_usd(x.slNet) + " · " + str.tostring(x.exW) + "W/" + str.tostring(x.exLn) + "L"
+f_row(table tb, int r, string k, string v, color vc) =>
+    table.cell(tb, 0, r, k, text_color = color.new(#D1D4DC, 0), bgcolor = color.new(#2A2E39, 0), text_size = size.small)
+    table.cell(tb, 1, r, v, text_color = vc, bgcolor = color.new(#1E222D, 0), text_size = size.small)
+
+var int   firstTime = time
+var table mon = na
+// last historical bar + every realtime bar (strategies calculate realtime bars only at their close)
+if showTable and (barstate.islastconfirmedhistory or barstate.isrealtime)
+    if na(mon)
+        mon := table.new(f_pos(tablePos), 2, 14 + (gridOn ? 2 : 0) + (mvAny ? 1 : 0) + (ladMode != LAD_OFF ? 1 : 0), border_color = color.new(#4A4E5A, 0), border_width = 1, frame_color = color.new(#4A4E5A, 0), frame_width = 1)
+    color  white = color.new(#FFFFFF, 0)
+    color  posC  = color.new(#69F0AE, 0)
+    color  negC  = color.new(#FF80AB, 0)
+    bool   act   = math.abs(st) == 2 and not trGhost
+    bool   armed = math.abs(st) == 1 and not trGhost
+    bool   has   = act or armed
+    string stTxt = st != 0 and trGhost ? "SKIPPED (" + trSkip + ")" : st == 2 ? "LONG ACTIVE" : st == -2 ? "SHORT ACTIVE" : st == 1 ? (trMkt ? "BUY AT MARKET (NEXT BAR)" : "BUY LIMIT ARMED") : st == -1 ? (trMkt ? "SELL AT MARKET (NEXT BAR)" : "SELL LIMIT ARMED") : capStop ? "HARD CAP: STOPPED" : newsBlock ? "NEWS WINDOW" : paused ? "PAUSED (" + str.tostring(pauseLeft) + "d left)" : crkPause ? "CROOKS C PAUSE (" + str.tostring(crkSkipLeft) + "d left)" : mStop ? "MONTHLY LOCK (until the 1st)" : dayBlock ? "STREAK STOP TODAY" : not dayOpen ? "DAILY STOP HIT" : not dayOk ? "DAY SWITCHED OFF" : not hourOk ? "OUTSIDE HOURS" : not kzOk ? "OUTSIDE KILL ZONES" : "SCANNING"
+    string exTxt = exState == 2 ? " · in trade" : exState == 1 ? " · order working" : has ? " · not taken" : ""
+    float  lots  = exQty / unitsPer
+    table.cell(mon, 0, 0, gridOn ? "STRONG OB + FVG GRID" : "STRONG ORDER BLOCK + FVG", text_color = white, bgcolor = color.new(#29A3E0, 0), text_size = size.small)
+    table.cell(mon, 1, 0, "STRATEGY", text_color = white, bgcolor = color.new(#3D8FD6, 0), text_size = size.small)
+    f_row(mon, 1, gridOn ? "LEG 1 · " + f_legName(0) : "STATE", stTxt + exTxt , white)
+    f_row(mon, 2, "ENTRY / STOP", has ? f_px(lim) + " / " + f_px(stp) + (trHalf ? " ½" : "") : "—", white)
+    f_row(mon, 3, "TP1 · TP2 · TP3 · TP4 (exit " + exitAt + ")", has ? f_px(t1) + " · " + f_px(t2) + " · " + f_px(t3) + " · " + f_px(t4) : "—", posC)
+    [lOn, lGuard, lB, lC] = f_lad(baseRisk)
+    f_row(mon, 4, "RISK · QTY · LOTS", exState != 0 ? f_usd(exRiskUsd) + " · " + str.tostring(exQty, "#,##0.##") + " · " + str.tostring(lots, "#,##0.##") : sizeBy == SB_PROFIT and sizeMode != SZ_LOT ? "base risk " + f_usd(lB) + " = win " + f_usd(lB * f_pD(nz(trRisk))) + " at TP" + str.tostring(exitK) : "base " + f_usd(lB), white)
+    bool   isC = recMode == L_C or recMode == L_CS
+    bool   isK = recMode == L_CRA or recMode == L_CRB or recMode == L_CRD or crkCFam
+    bool   kRec = exState != 0 ? crkRec : f_crkRecNext()
+    string kLim = recMode == L_CRF or recMode == L_CRI ? ", at most " + str.tostring(crkFK) + "x base" : recMode == L_CRH ? ", at most " + str.tostring(crkHPct) + "% of equity" : recMode == L_CRJ or recMode == L_CRK ? ", drawdown " + f_usd(math.max(0.0, crkPk - (f_net() - rNet0))) : ""
+    string kWait = recMode == L_CRE or recMode == L_CRI or recMode == L_CRL or recMode == L_CRX ? " · " + str.tostring(crkELot) + " lot, waiting for a win" : " · base, waiting for a win"
+    float  nrT   = f_net() - rNet0      // v5.0 Crooks K / L: where the closed profit is (since the start or the monthly restart)
+    string kCare = ckMode == CK_USD ? f_usd(ckUsd) + (sizeBy == SB_PROFIT ? " win" : "") : ckMode == CK_PCT ? str.tostring(ckPct) + "% of the base" : str.tostring(ckLots) + " lot"
+    string kZn   = recMode == L_CRK ? (nrT < 0 ? " · below the start: " + (crkW ? "careful " + kCare + " after a win" : str.tostring(crkELot) + " lot until a win") : " · above the start (Crooks J)") : recMode == L_CRL ? (nrT < 0 ? " · below the start" : nrT < crkPk ? " · below the best" : " · at the best, base " + f_usd(f_lBase(baseRisk, sizeBy == SB_PROFIT ? f_pD(nz(trRisk)) : 1.0))) : recMode == L_CRX ? ((crkL <= 0 ? "" : nrT < -0.005 ? " · below the start: back to it" : " · up to " + f_usd(math.min(crkPk, (math.floor((nrT + 0.005) / math.max(0.01, cxStep)) + 1) * math.max(0.01, cxStep))) + " above the start") + (cxLim == CXL_TRADE ? ", at most " + f_usd(cxLimUsd) + " a trade" : "")) : ""
+    string kTxt = f_usd(crkL) + (crkCFam and crkPart == CPS_FIXED and crkFx > 0 ? " · part fixed " + f_usd(crkFx) : "") + (recMode == L_CRG ? " (at most " + f_usd(crkGX * baseRisk) + ")" : "") + (crkCFam ? (kRec ? " · recovery trade" + (crkNp > 1 ? ", part " + str.tostring(crkNp - crkP + 1) + " of " + str.tostring(crkNp) : "") + (recMode == L_CRL ? ", " + str.tostring(crkP) + (crkP == 1 ? " part" : " parts") + " to go" : "") + kLim : crkL > 0 ? kWait : " · base") + kZn : " · trade " + str.tostring(crkN + 1) + (kRec ? " recovery" : " base")) + (recMode == L_CRB ? " · split " + str.tostring(cSplit) : "") + (exState != 0 and exT1 ? " · TP1 rule, stop " + f_px(exT1Half ? f_avgPx() : exT1Stop) : "") + (not crkPrOn ? "" : crkPause ? " · paused, " + str.tostring(crkSkipLeft) + " days left" : crkWait ? " · waiting for " + str.tostring(crkPrM) + " wins in a row (" + str.tostring(crkWW) + ")" : crkNeedL ? " · waiting for a loss, then a win" : crkF > 0 ? " · lost recoveries in a row " + str.tostring(crkF) + "/" + str.tostring(crkPrN) : "")
+    f_row(mon, 5, isC ? "LOSSES CARRIED" : isK ? "CROOKS: LOSS TO WIN BACK" : "RECOVERY POOL", recMode == L_OFF ? "off" : recMode == L_PZ ? (pzLoss ? str.tostring(crkELot) + " lot until a win" : "base") : isC ? f_usd(carried) + " · split " + str.tostring(cSplit) : isK ? kTxt : f_usd(recPool) + (recMode == L_DALE ? " · " + str.tostring(dUnits) + " units" : recMode == L_RDALE ? " · " + str.tostring(rdUnits) + " units" : recMode == L_OSC ? " · " + str.tostring(oscU) + " units" : " · " + str.tostring(recLosses) + " losses in a row"), (isC ? carried : isK ? crkL : recPool) > 0 ? negC : white)
+    f_row(mon, 6, "STREAK W · L", str.tostring(winRow) + " · " + str.tostring(lossRow) + " · total " + str.tostring(exW) + "W/" + str.tostring(exLn) + "L", white)
+    f_row(mon, 7, "DAY P&L · FILLS", f_usd(dayPnl) + " · " + str.tostring(dayFills) + "/" + str.tostring(maxFills) + (mLockOn or pLockOn ? " · month " + f_usd(mPnl) + (pLocked ? " (locked " + f_usd(pLockPct / 100.0 * mPeak) + ")" : "") : ""), dayPnl >= 0 ? posC : negC)
+    f_row(mon, 8, "SIGNALS · TAKEN · SKIPPED", str.tostring(sigN) + " · " + str.tostring(takenN) + " · " + str.tostring(skipN) + (missN > 0 ? " · missed " + str.tostring(missN) : "") + (diffN > 0 ? " · exit differs " + str.tostring(diffN) : "") + (skipWhy != "" ? " (last: " + skipWhy + ")" : ""), skipN + missN + diffN > 0 ? negC : white)
+    f_row(mon, 9, "SET PROPERTIES COMMISSION", (costUnit > 0 ? str.tostring(costUnit / 2.0, "0.#####") + " per contract" : "0") + " · 1 lot = " + str.tostring(unitsPer, "#,##0") + " units", white)
+    // accuracy of the signals (the engine's trades)
+    f_row(mon, 10, "SIGNAL TRADES · WIN % · R", f_accTxt() + " · last " + lastRes, totR >= 0 ? posC : negC)
+    f_row(mon, 11, "TP HIT", f_tpTxt(), posC)
+    int r = 12
+    if mvAny
+        f_row(mon, r, "BREAKEVEN", f_beTxt(), white)
+        r += 1
+    if ladMode != LAD_OFF
+        f_row(mon, r, "PROFIT LADDER", not ladFam ? "only with Crooks F, G, H, I, J or K" : not lOn ? "best profit " + f_usd(math.max(0.0, crkPk)) + " of " + f_usd(ladT) + " to start" : lGuard ? "back at the start: 0.01 lot until in profit" : "lock " + f_usd(ladLam * crkPk) + " · cushion " + f_usd(lC) + " · base " + f_usd(lB), lGuard ? negC : lOn ? posC : white)
+        r += 1
+    if gridOn
+        f_row(mon, r, "LEG 2 · " + f_legName(1), LEG.get(1) >= 0 ? f_slotTxt(sb) : "none", white)
+        f_row(mon, r + 1, "LEG 3 · " + f_legName(2), LEG.get(2) >= 0 ? f_slotTxt(sc) : "none", white)
+        r += 2
+    f_row(mon, r, "ZONES · SETUPS · PASSED FILTERS", (gridOn ? "legs " + f_legName(0) + (LEG.get(1) >= 0 ? " + " + f_legName(1) : "") + (LEG.get(2) >= 0 ? " + " + f_legName(2) : "") : "zones " + f_legName(0)) + " · " + str.tostring(sobSig) + " · " + str.tostring(sobPass) + " (" + fltMode + ")" + (legNote != "" ? " · " + legNote : ""), legNote != "" ? negC : white)
+    r += 1
+    string tz = tableTz == "Exchange" ? syminfo.timezone : tableTz
+    f_row(mon, r, "DATA RANGE", str.format_time(firstTime, "dd MMM yy", tz) + " → " + str.format_time(time, "dd MMM HH:mm", tz) + " · " + str.tostring(bar_index + 1) + " bars", white)
