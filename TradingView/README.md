@@ -12,6 +12,7 @@
 | [`Auction_Retest_Sniper_SMC_Strategy.pine`](Auction_Retest_Sniper_SMC_Strategy.pine) | **Auction Retest + Sniper + SMC** (v7.0 strategy): the VWAP retest, the VWAP Orderflow Sniper and the SMC order block + FVG setups, one trade at a time or as a true grid, with the strategy's targets and money management. See v7.0 below. |
 | [`Auction_Retest_Sniper_SMC_Best_Strategy.pine`](Auction_Retest_Sniper_SMC_Best_Strategy.pine) | **Auction Retest + Sniper + SMC, Best Settings** (v7.1 strategy): v7.0.1 with one switch, **Use The Best Settings For The Chart Timeframe** (on by default), that sets the researched best settings of every setup for M5 / M15 / H1 charts in every Setups mode. See v7.1 below. |
 | [`../MetaTrader5/AuctionRetestSniperSmcEA.mq5`](../MetaTrader5/AuctionRetestSniperSmcEA.mq5) | The same three setups as a **MetaTrader 5 EA** (true grid: three legs with their own magic numbers on a hedging account). |
+| [`../MetaTrader5/AuctionRetestSniperSmcBestEA.mq5`](../MetaTrader5/AuctionRetestSniperSmcBestEA.mq5) | **v7.1 EA, Best Settings**: the v7.0 EA with the same **BEST SETTINGS (AUTO)** switch as the v7.1 strategy (on by default; M5 / M15 / H1 set by chart timeframe, every Setups mode). See "v7.1 EA" below. |
 | [`Quarterly_SMT.pine`](Quarterly_SMT.pine) | **Quarterly SMT** (indicator): SMT divergences between gold and silver / the dollar index on up to 12 timeframes at once (1m to Monthly), each split into its Quarterly Theory quarters. Higher-timeframe SMTs show on lower charts, nothing repaints, with alerts. See below. |
 
 ## Install
@@ -1935,6 +1936,27 @@ Checks: the file is v7.0.1 plus the switch (build script `Research/scratchpad/be
 warnings, loop and strategy checks clean, 834 variables at the top level (v7.0.1: 798; the v4.8-v6.2 files compiled with 881). SMC block
 = the Python copy on every M5 bar June - Oct 2026 with the M5 set and with the M15 set (0 differences). The Sniper options the sets use
 (breakout mode, ATR stop, CVD off) are the same code in the Pine and in the research engine.
+
+### v7.1 EA: Best settings (new file `MetaTrader5/AuctionRetestSniperSmcBestEA.mq5`)
+
+The v7.0 EA (kept) with the same switch as the v7.1 strategy, as the first input group: **BEST SETTINGS (AUTO) → Best settings for
+TP4** (`InpBestOn`, on by default). The set follows the chart timeframe like the Pine: up to 7.5 minutes the **M5 set**, up to 37.5
+minutes the **M15 set**, above that the **H1 set**. It covers the same settings as the table above (signal, stop, targets and exit at
+TP4, no stop moves / BE / salvage, filters off, every day and hour, kill zones off, 20 fills per day per leg, the Sniper and SMC
+settings) in every Setups mode. Risk and position size, loss recovery, partial profits, costs, news windows, force-close, restart memory
+and the display stay as you set them. The table shows a **SETTINGS** row (best M5 / M15 / H1 set, or your settings). Switch it off and
+the EA is v7.0 exactly. The true grid still needs a hedging account.
+
+How it is built (`Research/scratchpad/bestgrid/build_best_ea.py`, values from the same `best_settings.json` as the Pine): the VWAP retest
+leg's working values are set at the end of `PresetApply()`; the Sniper, SMC, BE and salvage inputs, which the legs read directly, are
+renamed `...In` (for example `InpSnModeIn`) and copied, or replaced by the best value, at the start of `OnInit()`. A saved `.set` file
+from v7.0 loads, but those renamed inputs take their defaults.
+
+Checks: mq5check 0 errors, 0 warnings. On the broker simulator (gold M1 path, M5 chart, 10 June - 3 Oct 2026) the best EA gave the same
+orders, fills and closes, line for line, as v7.0 with the set's values typed in as inputs: M5 set, M15 set and H1 set (the last two
+forced on the M5 chart), each in the true grid and in one trade at a time (946 / 1,465 / 1,354 grid trades); with the switch off it was
+identical to v7.0 at its defaults in both modes. The TP4 results of the sets are in the v7.1 table above (same rules: one trade per leg,
+no costs); they double the TP4 hits with about twice the trades at the same 33-36% TP4 rate, so test with your costs before going live.
 
 ### Sniper accuracy research (November 2026, no code change)
 

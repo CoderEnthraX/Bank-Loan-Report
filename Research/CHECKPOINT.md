@@ -1376,6 +1376,11 @@ Other gold findings:
     renamed XIn + `X = bestOn ? preset : XIn`, only where the preset differs from the default; bestTf 0/1/2 = chart <= 450 s / <= 2250 s /
     above). Results in `bestgrid/results/`. TP4 hits about x2 with about x2 trades, rate unchanged (33-36%): M5 grid test 2,029 -> 4,185,
     M15 761 -> 2,605, H1 192 -> 696. Checks: lints clean, 834 globals, SMC run_mini 0 mismatches with the M5 / M15 sets.
+65. **v7.1 EA: AuctionRetestSniperSmcBestEA.mq5 (asked 2026-12-14).** v7.0 EA kept. Build `Research/scratchpad/bestgrid/build_best_ea.py`
+    (best_settings.json; gp* set at the end of PresetApply; directly-read Sniper / SMC / BE / salvage inputs renamed XIn + global X set
+    in BestInputs() at the start of OnInit; BestTf() = PeriodSeconds <= 450 / <= 2250 / above; table row SETTINGS). mq5check 0/0.
+    Sim parity (obt build_sr3.sh, m1_2026q3, M5): best EA == v7.0 + the set's inputs for M5 / M15 / H1 sets (BestTf forced), grid and
+    one-at-a-time, and switch off == v7.0 defaults: 8 of 8 logs identical.
 
 ## 5. Gold pipeline: scripts in order (`$S/gold`)
 
