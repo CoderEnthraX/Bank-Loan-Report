@@ -1361,6 +1361,13 @@ Other gold findings:
     0 errors, sheet values = script). Main reading: 355 trades, 350 wins, 5 stop losses; 1-min candle model +$889, but 127 same-minute trades made
     $495 of it; realistic path +$180 (5 seeds $169-$191, avg win $1.23 vs $3.26). Market entry instead of the stop order: realistic -$565. Finer
     random paths lower the result (60 steps +$400, 240 +$240, 600 +$180): a $1 trailing stop on a random walk earns ~$1 a trade before momentum.
+63. **TP1-TP4 research: VWAP retest, Sniper, SMC OB and the grid, M5/M15/H1, 2021 - 2 Oct 2026, default settings (asked 2026-12-14).**
+    `Research/scratchpad/tpr/` (details in its CHECKPOINT.md): `build_signals.py TF` -> sig_TF.npz, `features.py TF` -> feat_TF.npz (40+ live
+    context measures), `analyze.py` (rate tables, single/pair rule search picked on 2021-23, checked 2024-26), `deep.py` (named scenarios,
+    confluence, hindsight day type, greedy skip rules, LightGBM check), `build_xlsx.py` -> `Research/deliverables/Gold_TP_Research_2021_2026.xlsx`
+    (1,020 formulas, 0 errors). Result: TP4 (2R) is hit 32-34% for every setup (SMC H1 38%) = the random-entry 33%; LightGBM test AUC 0.48-0.53.
+    TP4 is decided by the whole day: trend day with the trade 40-62%, trend day against 5-27%. Robust skip rules add about +1 to +3 TP4 points on
+    M5/M15 (keeping 61-87% of signals), +4 to +6 on H1 (keeping 38-57%). Signal level, no costs, grid one-per-leg limit ignored.
 
 ## 5. Gold pipeline: scripts in order (`$S/gold`)
 
