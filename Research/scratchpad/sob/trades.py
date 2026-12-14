@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """H1 / H4 strong order block -> M5 / M15 displacement FVG -> limit entry at the FVG -> stop at the OB's far edge.
 Outcomes on the M1 path: 0.5R / 1R / 1.5R / 2R hit before the stop. Writes trades.pkl (one row per trade with features).
-Run: python3 -I trades.py M1.npz OUTDIR   (OUTDIR holds htf_obs.pkl from htf_obs.py)
+Run: python3 -I trades.py M1.npz OUTDIR [smc|candle]   (OUTDIR holds htf_obs.pkl / candle_obs.pkl)
 
 Rules (bullish; bearish mirrored):
  1. HTF OB (SMC indicator, defaults) is live from the close of the bar it became tradable (t_sup).
@@ -134,6 +134,7 @@ def run(d, obs, tf, HTF, HF, LTF, LF, BODY=0.6, DISP=1.0, WM=1):
                  age_htf=(int(lt[tap]) - ta) / P, tap_depth=((near - min(ll[tap:j + 1])) if dirn == 1 else (max(lh[tap:j + 1]) - near)) / max(top - bot, 1e-9),
                  leg_pos=(entry - ob['lg_p']) / (ob['lg_x'] - ob['lg_p']) if ob['lg_x'] != ob['lg_p'] else np.nan,
                  price=lc[j])
+        r.update({k: v for k, v in ob.items() if k.startswith('x_')})
         for n in (20, 50, 100, 200):
             r['ltf_ema%d' % n] = dirn * (lc[j] - LF['ema%d' % n][j]) > 0          # price on the trade's side of the EMA
             r['htf_ema%d' % n] = dirn * (lc[j] - HF['ema%d' % n][max(hi, 0)]) > 0
@@ -152,17 +153,20 @@ def run(d, obs, tf, HTF, HF, LTF, LF, BODY=0.6, DISP=1.0, WM=1):
 if __name__ == '__main__':
     npz, out = sys.argv[1], sys.argv[2]
     d = dict(np.load(npz))
-    obs = pickle.load(open(os.path.join(out, 'htf_obs.pkl'), 'rb'))
+    mode = sys.argv[3] if len(sys.argv) > 3 else 'smc'          # smc: htf_obs.pkl (SMC indicator OBs); candle: candle_obs.pkl
+    obs = pickle.load(open(os.path.join(out, 'htf_obs.pkl' if mode == 'smc' else 'candle_obs.pkl'), 'rb'))
+    sets = (True, False) if mode == 'smc' else (True,)
+    key = (lambda tf, sw: (tf, 0, sw)) if mode == 'smc' else (lambda tf, sw: (tf, 'candle', True))
     allrows = []
     for tf, ltf in (('H1', 300), ('H4', 900)):
         HTF = bars(d, CFG[tf]['P']); LTF = bars(d, ltf)
         HF, LF = feats(HTF), feats(LTF)
-        for swing in (True, False):
+        for swing in sets:
           for vn, (bd, dp, wm) in VARIANTS.items():
-            rows = run(d, obs[(tf, 0, swing)], tf, HTF, HF, LTF, LF, bd, dp, wm)
+            rows = run(d, obs[key(tf, swing)], tf, HTF, HF, LTF, LF, bd, dp, wm)
             for r in rows: r['ob_swing'] = swing; r['variant'] = vn
             allrows += rows
             f = [r for r in rows if r['filled']]
-            print(tf, 'swing' if swing else 'any', vn, 'OBs', len(obs[(tf, 0, swing)]), 'setups', len(rows), 'filled', len(f),
+            print(tf, 'swing' if swing else 'any', vn, 'OBs', len(obs[key(tf, swing)]), 'setups', len(rows), 'filled', len(f),
                   'TP%', [round(100 * np.mean([r['tp%d' % q] for r in f]), 1) for q in (1, 2, 3, 4)] if f else '-', flush=True)
-    pickle.dump(allrows, open(os.path.join(out, 'trades.pkl'), 'wb'))
+    pickle.dump(allrows, open(os.path.join(out, 'trades.pkl' if mode == 'smc' else 'trades_candle.pkl'), 'wb'))

@@ -1474,3 +1474,9 @@ Pick rules:
     `check_outcomes.py` 300 random trades 0 mismatches; every setup re-checked against the rules (2,310, 0 violations).
     Result: about random (H1 main 115 trades 67.0/50.4/41.7/36.5%, H4 33 trades 69.7/48.5/39.4/30.3% vs 66.7/50/40/33.3%);
     no EMA / VWAP condition holds in both periods; H4 hints (mid FVG, small displacement) on ~20 trades only.
+67. **Strong OB, the user's 3-candle definition (asked 2026-12-14, corrects item 66's definition).** Bullish: c1 red = OB, low2 >= low1
+    (c2 does not sweep c1), high3 > high2 (c3 may close inside c2); bearish mirrored; "swept" twin for comparison. `sob/candle_obs.py`
+    -> `trades.py M1.npz OUT candle` -> `analyze_candle.py`, `combos.py` -> `build_xlsx_candle.py` ->
+    `Research/deliverables/Gold_Strong_OB_3Candle_FVG_2021_2026.xlsx`. H1 strong main 2,493 trades 67.1/51.4/42.0/35.3% (swept 33.0% TP4),
+    H4 685 trades 68.0/53.0/43.4/35.2%; best filters held in both halves: H4 M15 EMA200 side + H4 EMA stack 153 trades TP4 43.1%,
+    H1 c3 with trade + H1 EMA200 side + displacement < 1.6 ATR 618 trades TP4 40.1%. Checks: 300 outcomes 0 mismatches, 800 patterns 0 wrong.
