@@ -1,0 +1,343 @@
+//@version=6
+strategy("Strong Order Block + FVG Entry Strategy [5m 15m 1h 4h]", "SOB-FVG-S", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, initial_capital = 10000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0, commission_type = strategy.commission.cash_per_contract, commission_value = 0, slippage = 0, calc_on_every_tick = false, process_orders_on_close = false)
+// ===================================================================================================================================
+// Strong Order Block + FVG Entry, v1.0 (strategy)
+// STRONG ORDER BLOCK on 5m / 15m / 1h / 4h (bullish; bearish mirrored):
+//   candle 1 red = the order block (its high - low is the zone), candle 2 does NOT sweep candle 1 (low 2 >= low 1), candle 3's high
+//   above candle 2's high (candle 3 may close inside candle 2). The zone is live from the close of candle 3 (no repainting: the
+//   timeframe's candles are read one closed candle back).
+// ENTRY on the chart timeframe (any order block timeframe above the chart's): price taps the zone (the first chart candle reaching its
+//   high), then within the window a displacement FVG leaves the zone: candles c1 c2 c3 with low 3 > high 1, c2 green with a body of
+//   at least 60% of its range and a range of at least 1.0 ATR, starting in the zone and staying above its low. Limit at low 3 (the FVG
+//   edge), stop at the zone's low, targets at 0.5R / 1R / 1.5R / 2R. A chart close below the zone's low first, or no FVG in the
+//   window, ends the zone. The order is valid for the same window.
+// EMA FILTERS. "Researched set per timeframe" uses what held up on gold, Jan 2021 - Oct 2026 (in 2021-23 AND 2024-26), M1 path:
+//   4h zones (M15 entries): chart EMA 200 side + 4h EMAs 20 > 50 > 100 > 200 with the trade: TP 74% / 63% / 50% / 43% (153 trades;
+//                           unfiltered 68 / 53 / 43 / 35%).
+//   1h zones (M5 entries):  1h EMA 200 side + candle 3 closing with the trade + displacement under 1.6 ATR: 70% / 54% / 46% / 40%
+//                           (618 trades; unfiltered 67 / 51 / 42 / 35%).
+//   5m / 15m zones (M1 entries): no edge was found (best filter 66 / 50 / 41 / 35%, a 2R target before a 1R stop is 33% for a
+//                           random entry) and their small stops ($1.7 - $2.6 on gold) make costs large; the set used is the 4h one + a
+//                           1.6 ATR displacement cap. Treat 5m / 15m zones as context, not as signals.
+//   Random entry with the same stop: 66.7% / 50% / 40% / 33.3%. Past results; filters chosen after seeing the data.
+// The table counts this chart's signals and their TP hits on chart candles (a candle reaching the stop and a target counts as the
+// stop; targets do not count on the fill candle).
+// ===================================================================================================================================
+const string GRP_TF  = "ORDER BLOCK TIMEFRAMES"
+const string GRP_FLT = "EMA FILTERS"
+const string GRP_ENT = "ENTRY: DISPLACEMENT FVG ON THE CHART TIMEFRAME"
+const string GRP_TP  = "TARGETS (R = entry to stop)"
+const string GRP_DSP = "DISPLAY"
+const string F_RES   = "Researched set per timeframe"
+const string F_CUS   = "Custom (the switches below)"
+const string F_OFF   = "Off (every signal)"
+const string P_TR    = "Top right"
+const string P_BR    = "Bottom right"
+const string P_TL    = "Top left"
+const string P_BL    = "Bottom left"
+
+bool  on5      = input.bool(true, "5 minute order blocks", group = GRP_TF, tooltip = "Zones need a chart timeframe of 5 minutes or lower; entry signals need a lower one (1 - 3 minutes). Tested on gold: no edge on 5m / 15m zones.")
+bool  on15     = input.bool(true, "15 minute order blocks", group = GRP_TF, tooltip = "Zones on charts up to 15 minutes; signals below 15 minutes.")
+bool  on60     = input.bool(true, "1 hour order blocks", group = GRP_TF, tooltip = "Zones on charts up to 1 hour; signals below 1 hour (researched with 5 minute entries).")
+bool  on240    = input.bool(true, "4 hour order blocks", group = GRP_TF, tooltip = "Zones on charts up to 4 hours; signals below 4 hours (researched with 15 minute entries).")
+int   maxLive  = input.int(10, "Live zones kept per timeframe", minval = 1, maxval = 50, group = GRP_TF, tooltip = "The oldest live zone of a timeframe is dropped when a new one would exceed this.")
+int   maxAge   = input.int(120, "Zone life until the first tap (its own candles)", minval = 1, maxval = 1000, group = GRP_TF)
+
+string fltMode = input.string(F_RES, "Filter set", options = [F_RES, F_CUS, F_OFF], group = GRP_FLT, tooltip = "Researched: 4h and 5m / 15m zones: chart EMA 200 side + the zone timeframe's EMAs stacked with the trade (5m / 15m also displacement under 1.6 ATR). 1h zones: the 1h EMA 200 side + candle 3 closing with the trade + displacement under 1.6 ATR. 'Side' = price above the EMA for longs, below for shorts.")
+bool  cObE     = input.bool(true, "Custom: price on the trade side of the zone timeframe's slow EMA", group = GRP_FLT)
+bool  cObStk   = input.bool(false, "Custom: zone timeframe EMAs fast > 2 > 3 > slow with the trade", group = GRP_FLT)
+bool  cEnE     = input.bool(true, "Custom: price on the trade side of the chart's slow EMA", group = GRP_FLT)
+bool  cC3      = input.bool(false, "Custom: candle 3 of the zone closes in the trade direction", group = GRP_FLT)
+float cDispMx  = input.float(0.0, "Custom: max displacement candle (x ATR, 0 = off)", minval = 0.0, step = 0.1, group = GRP_FLT)
+int   eLen1    = input.int(20, "EMA lengths: fast", minval = 1, group = GRP_FLT)
+int   eLen2    = input.int(50, "EMA lengths: 2", minval = 1, group = GRP_FLT)
+int   eLen3    = input.int(100, "EMA lengths: 3", minval = 1, group = GRP_FLT)
+int   eLen4    = input.int(200, "EMA lengths: slow", minval = 1, group = GRP_FLT)
+bool  showFail = input.bool(false, "Show signals the filters reject (grey labels)", group = GRP_FLT)
+
+float bodyMin  = input.float(60.0, "Displacement candle: min body (% of its range)", minval = 0.0, maxval = 100.0, step = 5.0, group = GRP_ENT)
+float dispMin  = input.float(1.0, "Displacement candle: min range (x ATR)", minval = 0.0, step = 0.1, group = GRP_ENT)
+int   atrLen   = input.int(14, "ATR length", minval = 1, group = GRP_ENT)
+float winOb    = input.float(2.0, "Window after the tap, and order life (zone candles)", minval = 0.1, step = 0.5, group = GRP_ENT, tooltip = "2 = two candles of the zone's timeframe: 2 hours for a 1h zone (24 five-minute candles), 8 hours for a 4h zone.")
+
+float tp1R     = input.float(0.5, "TP1 (R)", minval = 0.1, step = 0.1, group = GRP_TP)
+float tp2R     = input.float(1.0, "TP2 (R)", minval = 0.1, step = 0.1, group = GRP_TP)
+float tp3R     = input.float(1.5, "TP3 (R)", minval = 0.1, step = 0.1, group = GRP_TP)
+float tp4R     = input.float(2.0, "TP4 (R)", minval = 0.1, step = 0.1, group = GRP_TP)
+const string GRP_STR = "STRATEGY ORDERS"
+string exitAt  = input.string("TP4", "Exit the whole trade at", options = ["TP1", "TP2", "TP3", "TP4"], group = GRP_STR)
+float riskPct  = input.float(0.0, "Risk per trade (% of equity, 0 = the quantity in Properties)", minval = 0.0, maxval = 100.0, step = 0.25, group = GRP_STR, tooltip = "One trade at a time. A newer signal replaces a pending order; signals are ignored while a trade is open. Set commission and slippage in Properties.")
+
+color bullCol  = input.color(color.new(#26A69A, 82), "Bullish zone", group = GRP_DSP)
+color bearCol  = input.color(color.new(#EF5350, 82), "Bearish zone", group = GRP_DSP)
+bool  keepDone = input.bool(false, "Keep ended zones on the chart", group = GRP_DSP)
+bool  showLvl  = input.bool(true, "Draw entry, stop and target lines", group = GRP_DSP)
+int   projBars = input.int(20, "Line length (candles)", minval = 1, maxval = 500, group = GRP_DSP)
+bool  showEma  = input.bool(false, "Plot the chart's slow EMA", group = GRP_DSP)
+bool  showTbl  = input.bool(true, "Show the results table", group = GRP_DSP)
+string tblPos  = input.string(P_TR, "Table position", options = [P_TR, P_BR, P_TL, P_BL], group = GRP_DSP)
+
+// ---- types ----
+type Ob
+    int   dir
+    int   tfi
+    float top
+    float bot
+    int   tEnd
+    int   tap = -1
+    int   winEnd = 0
+    bool  c3w
+    box   bx
+
+type Tr
+    int   dir
+    int   slot
+    float entry
+    float sl
+    float r
+    int   expBar
+    bool  filled = false
+    int   hits = 0
+
+// ---- timeframes: 0 = 5m, 1 = 15m, 2 = 1h, 3 = 4h ----
+int chartSec = timeframe.in_seconds(timeframe.period)
+f_win(int s) =>
+    math.max(1, int(math.round(winOb * s / chartSec)))
+
+var array<string> TFN  = array.from("5m", "15m", "1h", "4h")
+var array<int>    TSEC = array.from(300, 900, 3600, 14400)
+var array<bool>   USE  = array.from(on5 and chartSec <= 300, on15 and chartSec <= 900, on60 and chartSec <= 3600, on240 and chartSec <= 14400)
+var array<bool>   SIG  = array.from(on5 and chartSec < 300, on15 and chartSec < 900, on60 and chartSec < 3600, on240 and chartSec < 14400)
+var array<int>    WIN  = array.from(f_win(300), f_win(900), f_win(3600), f_win(14400))
+var array<float>  TPR  = array.from(tp1R, tp2R, tp3R, tp4R)
+// filter switches per timeframe (researched / custom / off)
+bool RES = fltMode == F_RES
+bool CUS = fltMode == F_CUS
+var array<bool>  FOE = array.from(RES ? false : CUS and cObE, RES ? false : CUS and cObE, RES ? true : CUS and cObE, RES ? false : CUS and cObE)
+var array<bool>  FST = array.from(RES ? true : CUS and cObStk, RES ? true : CUS and cObStk, RES ? false : CUS and cObStk, RES ? true : CUS and cObStk)
+var array<bool>  FEN = array.from(RES ? true : CUS and cEnE, RES ? true : CUS and cEnE, RES ? false : CUS and cEnE, RES ? true : CUS and cEnE)
+var array<bool>  FC3 = array.from(RES ? false : CUS and cC3, RES ? false : CUS and cC3, RES ? true : CUS and cC3, RES ? false : CUS and cC3)
+var array<float> FDM = array.from(RES ? 1.6 : CUS ? cDispMx : 0.0, RES ? 1.6 : CUS ? cDispMx : 0.0, RES ? 1.6 : CUS ? cDispMx : 0.0, RES ? 0.0 : CUS ? cDispMx : 0.0)
+
+// ---- the order block timeframes (values of the last CLOSED candle of each timeframe) ----
+f_ob(int l1, int l2, int l3, int l4) =>
+    bool  bu = close[2] < open[2] and low[1] >= low[2] and high > high[1]
+    bool  be = close[2] > open[2] and high[1] <= high[2] and low < low[1]
+    float ea = ta.ema(close, l1)
+    float eb = ta.ema(close, l2)
+    float ec = ta.ema(close, l3)
+    float ed = ta.ema(close, l4)
+    int   st = ea > eb and eb > ec and ec > ed ? 1 : ea < eb and eb < ec and ec < ed ? -1 : 0
+    [bu[1], be[1], high[3], low[3], time[3], close[1] > open[1], close[1] < open[1], ed[1], st[1], time[1]]
+
+[bu0, be0, hi0, lo0, tc0, cu0, cd0, es0, sk0, tb0] = request.security(syminfo.tickerid, "5", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu1, be1, hi1, lo1, tc1, cu1, cd1, es1, sk1, tb1] = request.security(syminfo.tickerid, "15", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu2, be2, hi2, lo2, tc2, cu2, cd2, es2, sk2, tb2] = request.security(syminfo.tickerid, "60", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+[bu3, be3, hi3, lo3, tc3, cu3, cd3, es3, sk3, tb3] = request.security(syminfo.tickerid, "240", f_ob(eLen1, eLen2, eLen3, eLen4), lookahead = barmerge.lookahead_on)
+
+// ---- chart timeframe series ----
+float enSlow = ta.ema(close, eLen4)
+float atrV   = ta.atr(atrLen)
+float atrP   = atrV[1]
+float hiA    = high[2]
+float loA    = low[2]
+float hiB    = high[1]
+float loB    = low[1]
+float rngB   = high[1] - low[1]
+bool  dispOk = rngB > 0 and math.abs(close[1] - open[1]) >= bodyMin / 100.0 * rngB and rngB >= dispMin * atrP
+bool  fvgUp  = dispOk and low > hiA and close[1] > open[1]
+bool  fvgDn  = dispOk and high < loA and close[1] < open[1]
+plot(showEma ? enSlow : na, "Chart slow EMA", color.new(#9598A1, 0), 1)
+
+// ---- state ----
+var array<Ob>  obs = array.new<Ob>()
+var array<Tr>  trs = array.new<Tr>()
+var array<int> stS = array.new<int>(8, 0)      // signals per slot (timeframe x 2 + passed the filters)
+var array<int> stF = array.new<int>(8, 0)      // filled
+var array<int> stH = array.new<int>(32, 0)     // TP hits: slot x 4 + target
+
+f_end(Ob o) =>
+    if keepDone
+        o.bx.set_right(time)
+        o.bx.set_extend(extend.none)
+    else
+        o.bx.delete()
+
+f_new(int tfi, int tb, bool bu, bool be, float zh, float zl, int t1, bool cu, bool cd) =>
+    if USE.get(tfi) and (bu or be) and not na(tb) and not na(zh) and not na(zl)
+        int d = bu ? 1 : -1
+        color c = d == 1 ? bullCol : bearCol
+        box b = box.new(t1, zh, time, zl, xloc = xloc.bar_time, extend = extend.right, border_color = color.new(c, 40), bgcolor = c, text = TFN.get(tfi), text_size = size.tiny, text_halign = text.align_right, text_valign = d == 1 ? text.align_bottom : text.align_top, text_color = color.new(c, 0))
+        obs.push(Ob.new(d, tfi, zh, zl, tb + (maxAge + 1) * TSEC.get(tfi) * 1000, c3w = d == 1 ? cu : cd, bx = b))
+        int n = 0
+        int first = -1
+        for [j, q] in obs
+            if q.tfi == tfi
+                n += 1
+                if first < 0
+                    first := j
+        if n > maxLive and first >= 0
+            f_end(obs.get(first))
+            obs.remove(first)
+
+f_isNew(int tb) =>
+    not na(tb) and (na(tb[1]) or tb != tb[1])
+
+bool nw0 = f_isNew(tb0)
+bool nw1 = f_isNew(tb1)
+bool nw2 = f_isNew(tb2)
+bool nw3 = f_isNew(tb3)
+
+bool   sigL  = false
+bool   sigS  = false
+int    pkDir = 0
+float  pkEnt = na
+float  pkSl  = na
+float  pkR   = na
+int    pkWin = 0
+string pkTf  = ""
+
+if barstate.isconfirmed
+    // 1) open signals: fill, stop, targets (signals from earlier candles)
+    if trs.size() > 0
+        for i = trs.size() - 1 to 0
+            Tr t = trs.get(i)
+            bool done = false
+            if not t.filled
+                if bar_index > t.expBar
+                    done := true
+                else if t.dir == 1 ? low <= t.entry : high >= t.entry
+                    t.filled := true
+                    stF.set(t.slot, stF.get(t.slot) + 1)
+                    done := t.dir == 1 ? low <= t.sl : high >= t.sl
+            else if t.dir == 1 ? low <= t.sl : high >= t.sl
+                done := true
+            else
+                while t.hits < 4 and (t.dir == 1 ? high >= t.entry + TPR.get(t.hits) * t.r : low <= t.entry - TPR.get(t.hits) * t.r)
+                    stH.set(t.slot * 4 + t.hits, stH.get(t.slot * 4 + t.hits) + 1)
+                    t.hits += 1
+                done := t.hits >= 4
+            if done
+                trs.remove(i)
+    // 2) new zones (the candle 3 of each timeframe that just closed)
+    if nw0
+        f_new(0, tb0, bu0, be0, hi0, lo0, tc0, cu0, cd0)
+    if nw1
+        f_new(1, tb1, bu1, be1, hi1, lo1, tc1, cu1, cd1)
+    if nw2
+        f_new(2, tb2, bu2, be2, hi2, lo2, tc2, cu2, cd2)
+    if nw3
+        f_new(3, tb3, bu3, be3, hi3, lo3, tc3, cu3, cd3)
+    // 3) zones: tap, end, displacement FVG
+    if obs.size() > 0
+        array<float> eS = array.from(es0, es1, es2, es3)
+        array<int>   eK = array.from(sk0, sk1, sk2, sk3)
+        for i = obs.size() - 1 to 0
+            Ob o = obs.get(i)
+            bool rm = false
+            if o.tap < 0
+                if time >= o.tEnd
+                    rm := true
+                else if o.dir == 1 ? low <= o.top : high >= o.bot
+                    o.tap := bar_index
+                    o.winEnd := bar_index + WIN.get(o.tfi)
+            if not rm and o.tap >= 0
+                if o.dir == 1 ? close < o.bot : close > o.top
+                    rm := true
+                else
+                    bool setup = SIG.get(o.tfi) and bar_index - 1 >= o.tap and (o.dir == 1 ? fvgUp and math.min(loA, loB) <= o.top and math.min(loA, loB, low) > o.bot : fvgDn and math.max(hiA, hiB) >= o.bot and math.max(hiA, hiB, high) < o.top)
+                    if setup
+                        int   k    = o.tfi
+                        float ent  = o.dir == 1 ? low : high
+                        float sl   = o.dir == 1 ? o.bot : o.top
+                        float rr   = math.abs(ent - sl)
+                        float dm   = FDM.get(k)
+                        bool  pass = (not FOE.get(k) or o.dir * (close - eS.get(k)) > 0) and (not FST.get(k) or eK.get(k) == o.dir) and (not FEN.get(k) or o.dir * (close - enSlow) > 0) and (not FC3.get(k) or o.c3w) and (dm <= 0 or rngB < dm * atrP)
+                        int   slot = k * 2 + (pass ? 1 : 0)
+                        stS.set(slot, stS.get(slot) + 1)
+                        trs.push(Tr.new(o.dir, slot, ent, sl, rr, bar_index + WIN.get(k)))
+                        string nm = TFN.get(k) + (o.dir == 1 ? " OB long" : " OB short")
+                        if pass
+                            if showLvl
+                                line.new(bar_index, ent, bar_index + projBars, ent, color = color.new(#2962FF, 0), width = 1)
+                                line.new(bar_index, sl, bar_index + projBars, sl, color = color.new(#F23645, 0), width = 1)
+                                for q = 0 to 3
+                                    float lv = ent + o.dir * TPR.get(q) * rr
+                                    line.new(bar_index, lv, bar_index + projBars, lv, color = color.new(#089981, q == 3 ? 0 : 50), style = q == 3 ? line.style_solid : line.style_dotted, width = 1)
+                            label.new(bar_index, ent, nm + "\nE " + str.tostring(ent, format.mintick) + "  SL " + str.tostring(sl, format.mintick), color = o.dir == 1 ? color.new(#089981, 0) : color.new(#F23645, 0), textcolor = color.white, style = o.dir == 1 ? label.style_label_up : label.style_label_down, size = size.small)
+                            alert(nm + " limit " + str.tostring(ent, format.mintick) + " stop " + str.tostring(sl, format.mintick) + " TP4 " + str.tostring(ent + o.dir * TPR.get(3) * rr, format.mintick), alert.freq_once_per_bar_close)
+                            if o.dir == 1
+                                sigL := true
+                            else
+                                sigS := true
+                            if pkDir == 0
+                                pkDir := o.dir
+                                pkEnt := ent
+                                pkSl  := sl
+                                pkR   := rr
+                                pkWin := WIN.get(k)
+                                pkTf  := nm
+                        else if showFail
+                            label.new(bar_index, ent, nm + " (filtered)", color = color.new(#787B86, 30), textcolor = color.white, style = o.dir == 1 ? label.style_label_up : label.style_label_down, size = size.tiny)
+                        rm := true
+                    else if bar_index >= o.winEnd
+                        rm := true
+            if rm
+                f_end(o)
+                obs.remove(i)
+
+// ---- strategy orders: one trade at a time, limit at the FVG, stop at the zone, exit at the chosen target ----
+float exR = exitAt == "TP1" ? tp1R : exitAt == "TP2" ? tp2R : exitAt == "TP3" ? tp3R : tp4R
+var int ordExp = -1
+if barstate.isconfirmed
+    if strategy.position_size == 0 and ordExp >= 0 and bar_index >= ordExp
+        strategy.cancel_all()
+        ordExp := -1
+    if pkDir != 0 and strategy.position_size == 0
+        string oid = pkDir == 1 ? "L" : "S"
+        strategy.cancel(pkDir == 1 ? "S" : "L")
+        float qtyR = riskPct > 0 and pkR > 0 ? strategy.equity * riskPct / 100.0 / (pkR * syminfo.pointvalue) : 0.0
+        if riskPct > 0
+            if qtyR > 0
+                strategy.entry(oid, pkDir == 1 ? strategy.long : strategy.short, qty = qtyR, limit = pkEnt, comment = pkTf)
+        else
+            strategy.entry(oid, pkDir == 1 ? strategy.long : strategy.short, limit = pkEnt, comment = pkTf)
+        strategy.exit("X" + oid, oid, stop = pkSl, limit = pkEnt + pkDir * exR * pkR, comment_loss = "SL", comment_profit = exitAt)
+        ordExp := bar_index + pkWin
+
+// ---- results table ----
+f_pos(string p) =>
+    p == P_TR ? position.top_right : p == P_BR ? position.bottom_right : p == P_TL ? position.top_left : position.bottom_left
+
+f_pct(int a, int b) =>
+    b > 0 ? str.tostring(100.0 * a / b, "#.0") + "%" : "-"
+
+var table tbl = na
+if showTbl and (barstate.islastconfirmedhistory or barstate.isrealtime)
+    if na(tbl)
+        tbl := table.new(f_pos(tblPos), 7, 6, bgcolor = color.new(#131722, 10), border_color = color.new(#4A4E5A, 0), border_width = 1, frame_color = color.new(#4A4E5A, 0), frame_width = 1)
+    color hc = color.new(#B2B5BE, 0)
+    array<string> hd = array.from("Zones", "Signals", "Filled", "TP1 " + str.tostring(tp1R) + "R", "TP2 " + str.tostring(tp2R) + "R", "TP3 " + str.tostring(tp3R) + "R", "TP4 " + str.tostring(tp4R) + "R")
+    for c = 0 to 6
+        tbl.cell(c, 0, hd.get(c), text_color = hc, text_size = size.small)
+    int aS = 0
+    int aF = 0
+    array<int> aH = array.new<int>(4, 0)
+    for k = 0 to 3
+        int s1 = k * 2 + 1
+        string st = not USE.get(k) ? (on5 and k == 0 or on15 and k == 1 or on60 and k == 2 or on240 and k == 3 ? "chart too high" : "off") : not SIG.get(k) ? "zones only" : str.tostring(stS.get(s1))
+        tbl.cell(0, k + 1, TFN.get(k) + (fltMode == F_OFF ? "" : " (filtered)"), text_color = hc, text_size = size.small)
+        tbl.cell(1, k + 1, st, text_color = color.white, text_size = size.small)
+        tbl.cell(2, k + 1, SIG.get(k) ? str.tostring(stF.get(s1)) : "", text_color = color.white, text_size = size.small)
+        for q = 0 to 3
+            tbl.cell(3 + q, k + 1, SIG.get(k) ? f_pct(stH.get(s1 * 4 + q), stF.get(s1)) : "", text_color = q == 3 ? color.new(#089981, 0) : color.white, text_size = size.small)
+        for s = k * 2 to k * 2 + 1
+            aS += stS.get(s)
+            aF += stF.get(s)
+            for q = 0 to 3
+                aH.set(q, aH.get(q) + stH.get(s * 4 + q))
+    tbl.cell(0, 5, "All, no filter", text_color = hc, text_size = size.small)
+    tbl.cell(1, 5, str.tostring(aS), text_color = color.white, text_size = size.small)
+    tbl.cell(2, 5, str.tostring(aF), text_color = color.white, text_size = size.small)
+    for q = 0 to 3
+        tbl.cell(3 + q, 5, f_pct(aH.get(q), aF), text_color = color.white, text_size = size.small)

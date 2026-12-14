@@ -4,7 +4,7 @@ Bullish: candle 1 red (close < open) = the OB; candle 2 does NOT sweep candle 1 
 high (high3 > high2), wherever candle 3 closes. Bearish mirrored: candle 1 green, high2 <= high1, low3 < low2.
 strong=False: the same pattern but candle 2 sweeps candle 1 (low2 < low1 / high2 > high1).
 OB zone = candle 1's high - low; live from the close of candle 3. Output: candle_obs.pkl {(TF, 'candle', True): [ob dicts]}.
-Run: python3 -I candle_obs.py M1.npz OUTDIR"""
+Run: python3 -I candle_obs.py M1.npz OUTDIR [lt]"""
 import sys, os, pickle, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from trades import bars
@@ -13,7 +13,8 @@ if __name__ == '__main__':
     npz, out = sys.argv[1], sys.argv[2]
     d = dict(np.load(npz))
     res = {}
-    for tf, P in (('H1', 3600), ('H4', 14400)):
+    lt = len(sys.argv) > 3 and sys.argv[3] == 'lt'               # lt: the 5m / 15m order blocks (entries on M1)
+    for tf, P in ((('M5', 300), ('M15', 900)) if lt else (('H1', 3600), ('H4', 14400))):
         B = bars(d, P); o, h, l, c, t = B['o'], B['h'], B['l'], B['c'], B['t']
         obs = []
         for i in range(2, len(t)):
@@ -32,4 +33,4 @@ if __name__ == '__main__':
                                 x_c3_with=bool(c[i] > o[i]) if dirn == 1 else bool(c[i] < o[i])))
         res[(tf, 'candle', True)] = obs
         print(tf, len(t), 'bars', len(obs), 'patterns', sum(x['strong'] for x in obs), 'strong', flush=True)
-    pickle.dump(res, open(os.path.join(out, 'candle_obs.pkl'), 'wb'))
+    pickle.dump(res, open(os.path.join(out, 'candle_obs_lt.pkl' if lt else 'candle_obs.pkl'), 'wb'))

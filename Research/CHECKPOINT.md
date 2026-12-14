@@ -1480,3 +1480,7 @@ Pick rules:
     `Research/deliverables/Gold_Strong_OB_3Candle_FVG_2021_2026.xlsx`. H1 strong main 2,493 trades 67.1/51.4/42.0/35.3% (swept 33.0% TP4),
     H4 685 trades 68.0/53.0/43.4/35.2%; best filters held in both halves: H4 M15 EMA200 side + H4 EMA stack 153 trades TP4 43.1%,
     H1 c3 with trade + H1 EMA200 side + displacement < 1.6 ATR 618 trades TP4 40.1%. Checks: 300 outcomes 0 mismatches, 800 patterns 0 wrong.
+68. **Strong OB Pine indicator + strategy (asked 2026-12-14).** `TradingView/Strong_OB_FVG_Indicator.pine` / `_Strategy.pine` (+ .txt
+    copies in `Research/scratchpad/`), built from `sobpine/sob_template.pine` by `sobpine/build.py`. 5m / 15m / 1h / 4h zones, researched
+    filter set per timeframe (5m / 15m: `sob/combos_lt.py`, no edge, kept as context). Checks: parse, shadow / inline / strategy lints 0;
+    `sobpine/pine_twin.py` = research setups exactly (H1 2,875/2,875, H4 797/797, filters agree on all).

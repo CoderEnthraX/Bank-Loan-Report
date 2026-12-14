@@ -2006,6 +2006,30 @@ Full results: `Research/deliverables/Gold_Entry_Accuracy_Research.xlsx`. The dat
   LVN / HVN), delta and cumulative delta, absorption, exhaustion and low-volume pullbacks were tested, both as filters on the signals and as
   entries. None separated the winning signals from the losing ones in the test months (workbook sheet "7 Order flow").
 
+### Strong Order Block + FVG Entry (new files `Strong_OB_FVG_Indicator.pine`, `Strong_OB_FVG_Strategy.pine`, December 2026)
+
+A separate indicator and a strategy with the same logic, built from `Research/scratchpad/sobpine/sob_template.pine` by `build.py`.
+
+- **Strong order block** on 5m, 15m, 1h and 4h (bullish; bearish mirrored): candle 1 red is the zone (its high to low), candle 2
+  does not sweep candle 1 (low 2 >= low 1), candle 3's high is above candle 2's high. The zone is live from candle 3's close; the
+  timeframes are read one closed candle back, so nothing repaints.
+- **Entry** on the chart timeframe (zones above the chart's): price taps the zone, then within 2 zone candles a displacement FVG
+  leaves it (c2 body >= 60% of its range, range >= 1 ATR, low 3 > high 1, starting in the zone and staying above its low). Limit at
+  the FVG edge, stop at the zone's far edge, targets 0.5 / 1 / 1.5 / 2R. The order lives for the same window.
+- **Filters** ("Researched set per timeframe", from the 2021-2026 gold research, held in both 2021-23 and 2024-26):
+  4h zones: chart EMA 200 side + 4h EMAs 20 > 50 > 100 > 200 with the trade (TP4 43.1%, 153 trades);
+  1h zones: 1h EMA 200 side + candle 3 closing with the trade + displacement under 1.6 ATR (TP4 40.1%, 618 trades);
+  5m / 15m zones: no edge was found (TP4 about 35% at best vs 33.3% random, and costs are large on their small stops), so they use
+  the 4h set + the 1.6 ATR cap and are meant as context. Also "Custom" switches and "Off".
+- **Table**: signals, fills and TP1-TP4 hit rates per timeframe on the chart's candles, plus all signals without the filter.
+- **Strategy**: one trade at a time, a newer signal replaces a pending limit, exit at TP1-TP4 (input), optional risk % sizing.
+  The broker emulator fills on chart candles, so results differ a little from the minute-level research.
+
+Checks: parse (pynescript), shadow lint 0, inline lint 0, strategy lint 0 `barstate.islast`. `pine_twin.py` (a line-by-line Python
+port) gives the same signals as the research on 1h zones / 5m chart (2,875 of 2,875, same entries) and 4h zones / 15m chart
+(797 of 797); the researched filters agree on every one. Chart-candle TP rates 66.8 / 50.9 / 41.6 / 35.1% (1h) vs 67.1 / 51.4 / 42.0 /
+35.3% on minutes. Past results; the filters were chosen after seeing the data.
+
 ## Same signals in the indicator, the strategy and the EA
 
 The indicator and the strategy contain a **byte-identical ENGINE block** (between `// >>> ENGINE BEGIN` and `// <<< ENGINE END`, plus the shared

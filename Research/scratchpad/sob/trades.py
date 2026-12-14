@@ -19,7 +19,8 @@ Rules (bullish; bearish mirrored):
 import sys, os, pickle, numpy as np
 
 KS = (0.5, 1.0, 1.5, 2.0)
-CFG = {'H1': dict(P=3600, L=300, W=24, MAXAGE=120), 'H4': dict(P=14400, L=900, W=32, MAXAGE=120)}
+CFG = {'H1': dict(P=3600, L=300, W=24, MAXAGE=120), 'H4': dict(P=14400, L=900, W=32, MAXAGE=120),
+       'M5': dict(P=300, L=60, W=10, MAXAGE=120), 'M15': dict(P=900, L=60, W=30, MAXAGE=120)}   # 5m / 15m OB: M1 entries, window 2 OB bars
 VARIANTS = {'main': (0.6, 1.0, 1), 'relaxed': (0.5, 0.7, 1), 'long': (0.6, 1.0, 6), 'relaxed_long': (0.5, 0.7, 6)}
 
 
@@ -154,11 +155,11 @@ if __name__ == '__main__':
     npz, out = sys.argv[1], sys.argv[2]
     d = dict(np.load(npz))
     mode = sys.argv[3] if len(sys.argv) > 3 else 'smc'          # smc: htf_obs.pkl (SMC indicator OBs); candle: candle_obs.pkl
-    obs = pickle.load(open(os.path.join(out, 'htf_obs.pkl' if mode == 'smc' else 'candle_obs.pkl'), 'rb'))
+    obs = pickle.load(open(os.path.join(out, {'smc': 'htf_obs.pkl', 'candle': 'candle_obs.pkl', 'candle_lt': 'candle_obs_lt.pkl'}[mode]), 'rb'))
     sets = (True, False) if mode == 'smc' else (True,)
     key = (lambda tf, sw: (tf, 0, sw)) if mode == 'smc' else (lambda tf, sw: (tf, 'candle', True))
     allrows = []
-    for tf, ltf in (('H1', 300), ('H4', 900)):
+    for tf, ltf in ((('M5', 60), ('M15', 60)) if mode == 'candle_lt' else (('H1', 300), ('H4', 900))):
         HTF = bars(d, CFG[tf]['P']); LTF = bars(d, ltf)
         HF, LF = feats(HTF), feats(LTF)
         for swing in sets:
@@ -169,4 +170,4 @@ if __name__ == '__main__':
             f = [r for r in rows if r['filled']]
             print(tf, 'swing' if swing else 'any', vn, 'OBs', len(obs[key(tf, swing)]), 'setups', len(rows), 'filled', len(f),
                   'TP%', [round(100 * np.mean([r['tp%d' % q] for r in f]), 1) for q in (1, 2, 3, 4)] if f else '-', flush=True)
-    pickle.dump(allrows, open(os.path.join(out, 'trades.pkl' if mode == 'smc' else 'trades_candle.pkl'), 'wb'))
+    pickle.dump(allrows, open(os.path.join(out, {'smc': 'trades.pkl', 'candle': 'trades_candle.pkl', 'candle_lt': 'trades_candle_lt.pkl'}[mode]), 'wb'))
