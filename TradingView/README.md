@@ -10,6 +10,7 @@
 | [`Fractal_Breakout_Grid_Strategy.pine`](Fractal_Breakout_Grid_Strategy.pine) | The same as a **strategy** for TradingView's Strategy Tester: the same rules and money, executed with TradingView orders (see v3 below). |
 | [`../MetaTrader5/FractalBreakoutGridEA.mq5`](../MetaTrader5/FractalBreakoutGridEA.mq5) | The Fractal Breakout Grid as a **MetaTrader 5 EA**: the same 12 strategies, rules and money, with the stops moved on every tick (see below). |
 | [`Auction_Retest_Sniper_SMC_Strategy.pine`](Auction_Retest_Sniper_SMC_Strategy.pine) | **Auction Retest + Sniper + SMC** (v7.0 strategy): the VWAP retest, the VWAP Orderflow Sniper and the SMC order block + FVG setups, one trade at a time or as a true grid, with the strategy's targets and money management. See v7.0 below. |
+| [`Auction_Retest_Sniper_SMC_Best_Strategy.pine`](Auction_Retest_Sniper_SMC_Best_Strategy.pine) | **Auction Retest + Sniper + SMC, Best Settings** (v7.1 strategy): v7.0.1 with one switch, **Use The Best Settings For The Chart Timeframe** (on by default), that sets the researched best settings of every setup for M5 / M15 / H1 charts in every Setups mode. See v7.1 below. |
 | [`../MetaTrader5/AuctionRetestSniperSmcEA.mq5`](../MetaTrader5/AuctionRetestSniperSmcEA.mq5) | The same three setups as a **MetaTrader 5 EA** (true grid: three legs with their own magic numbers on a hedging account). |
 | [`Quarterly_SMT.pine`](Quarterly_SMT.pine) | **Quarterly SMT** (indicator): SMT divergences between gold and silver / the dollar index on up to 12 timeframes at once (1m to Monthly), each split into its Quarterly Theory quarters. Higher-timeframe SMTs show on lower charts, nothing repaints, with alerts. See below. |
 
@@ -1863,6 +1864,77 @@ New choice in **Loss Recovery** (EA: "Loss recovery") of `Auction_Retest_Sniper_
   members / parameters / globals with the same name, array index types and member initialisers. Nothing found.
 - EA on the simulator with array-bounds, zero-divide and cast checks (`Research/scratchpad/obt/build_sr3s.sh`,
   `smcgrid/audit/run_checked.sh`): 12 scenarios, no failed check, the same trades. A planted out-of-range index is caught.
+
+### v7.1: Best settings (new file `Auction_Retest_Sniper_SMC_Best_Strategy.pine`)
+
+The v7.0.1 strategy with one new switch at the top of the settings, **BEST SETTINGS (AUTO) → Use The Best Settings For The Chart
+Timeframe** (on by default). Pick the Setups mode and the chart timeframe; nothing else has to be set:
+
+- Charts up to 7.5 minutes (1m, 3m, 5m) use the **M5 set**, 10 - 30 minutes the **M15 set**, 45 minutes and above the **H1 set**.
+- The set covers the signal, stop, target, filter, day, hour and kill-zone settings of all three setups, in every mode (VWAP retest
+  only, Sniper only, SMC order block only, all three one trade at a time, the true grid). Each leg keeps its own best settings in every
+  mode: on the data, mixing default and best legs never gave more TP4 hits, in one-at-a-time or in the grid.
+- Risk, sizing, loss recovery, costs, news window, force-close and the display stay as you set them. The inputs further down still show
+  your values but are not used while the switch is on; the table row **SETTINGS** shows which set is active. Switch it off and the
+  strategy is exactly v7.0.1.
+
+**How the settings were found** (`Research/scratchpad/tpr/best_search.py`, results in `Research/scratchpad/bestgrid/results/`): gold,
+M1 path, January 2021 - 2 October 2026. For each setup and timeframe, the settings were changed one at a time (6 - 12 rounds,
+greedy) to get the most TP4 hits in 2021-2023, and a change only counted if the TP4 rate stayed at least at the default settings'
+rate. Then 2024 - Oct 2026 was used as the check. Exit at TP4 (2R) or the stop, one trade per leg, every day and hour, no costs.
+
+What the switch changes (the other inputs already have the best value as their default):
+
+| Setting | M5 set | M15 set | H1 set |
+|---|---|---|---|
+| Final Exit At | TP4 | TP4 | TP4 |
+| Days / hours / kill zones | off (every day and hour) | off | off |
+| Max Fills Per Day (per leg) | 20 | 20 | 20 |
+| VWAP retest: Min Displacement Range / Body / Max Close Distance | 0.5 ATR / 55% / 45% | 0.8 ATR / 40% / 45% | 0.5 ATR / 40% / 45% |
+| VWAP retest: Momentum Lookback / Min Move | 5 / 0.5 ATR | 5 / 0.5 ATR | 5 / 0.85 ATR |
+| VWAP retest: Stop Distance | 1.4 ATR | 1.4 ATR | 1.4 ATR |
+| VWAP retest: Longs Above VWAP / Shorts Below · VWAP Slope Bars | on · 3 | off · 0 | on · 0 |
+| VWAP retest: Structure / Signal Break Lookback · Half Stop never wider | 10 / 6 · off | 10 / 6 · off | 6 / 4 · on |
+| Sniper: Signal Mode · Absorption Sensitivity · CVD Confirmation | Absorption breakout · 0.8 · off | same | same |
+| Sniper: Absorption Location · Band #1 · Zone Width · Max Distance | VWAP or band · 0.5 · 0.75 ATR · 2.5 ATR | Anywhere · 1.0 · 1.5 ATR · off | VWAP or band · 1.0 · 1.5 ATR · off |
+| Sniper: Stop · Volume Average · Wick % · Bars Between Signals · Max Risk | Absorption / swing · 20 · 40 · 3 · 2 ATR | ATR 1.0 · 10 · 40 · 0 · 4 ATR | ATR 1.0 · 10 · 30 · 3 · 4 ATR |
+| SMC: OB Candle Must Be A Swing · Trade Every OB Without Structure | off · off | off · on | on · off (= default) |
+
+Result (one trade per leg; the grid as TradingView runs it, same direction only; 20 fills per day per leg; no costs):
+
+| Timeframe | Setups | Trades 2024-26 default → best | TP4 hits 2024-26 default → best | TP4 rate 2024-26 default → best | TP4 hits 2021-23 default → best |
+|---|---|---|---|---|---|
+| M5 | VWAP retest only | 3,350 → 6,329 | 1,143 → 2,161 | 34.1% → 34.1% | 1,174 → 2,195 |
+| M5 | Sniper only | 1,254 → 4,364 | 415 → 1,496 | 33.1% → 34.3% | 539 → 1,663 |
+| M5 | SMC order block only | 2,215 → 3,274 | 704 → 1,056 | 31.8% → 32.3% | 815 → 1,189 |
+| M5 | All three: one trade at a time | 4,761 → 8,348 | 1,626 → 2,930 | 34.2% → 35.1% | 1,714 → 2,957 |
+| M5 | All three: true grid | 6,168 → 12,499 | 2,029 → 4,185 | 32.9% → 33.5% | 2,238 → 4,413 |
+| M15 | VWAP retest only | 1,559 → 2,789 | 528 → 935 | 33.9% → 33.5% | 526 → 943 |
+| M15 | Sniper only | 367 → 4,885 | 123 → 1,673 | 33.5% → 34.2% | 167 → 1,664 |
+| M15 | SMC order block only | 718 → 1,968 | 239 → 670 | 33.3% → 34.0% | 228 → 682 |
+| M15 | All three: one trade at a time | 1,832 → 5,122 | 631 → 1,813 | 34.4% → 35.4% | 641 → 1,805 |
+| M15 | All three: true grid | 2,330 → 7,802 | 761 → 2,605 | 32.7% → 33.4% | 812 → 2,616 |
+| H1 | VWAP retest only | 423 → 756 | 145 → 269 | 34.3% → 35.6% | 144 → 277 |
+| H1 | Sniper only | 4 → 1,422 | 0 → 503 | 0.0% → 35.4% | 1 → 492 |
+| H1 | SMC order block only | 186 → 186 | 66 → 66 | 35.5% → 35.5% | 75 → 75 |
+| H1 | All three: one trade at a time | 482 → 1,351 | 175 → 494 | 36.3% → 36.6% | 183 → 523 |
+| H1 | All three: true grid | 568 → 2,004 | 192 → 696 | 33.8% → 34.7% | 207 → 710 |
+
+What this means:
+- The best settings roughly **double the TP4 hits** (M5 grid 2,029 → 4,185 in 2024-26; M15 grid 761 → 2,605; H1 grid 192 → 696), with
+  **about twice the trades**, and the TP4 rate stays where it was (33-36%). The hits come from more signals, not from more accurate
+  ones: 2R before a 1R stop is still hit about 1 time in 3, the same as a random entry, so the stop-outs also roughly double. The
+  TP research (`Research/deliverables/Gold_TP_Research_2021_2026.xlsx`) found no setting or context that lifts the rate much.
+- With spread and commission (about $0.23 per ounce) a trade at a 34% TP4 rate is close to break-even. The tighter stops of the M15 / H1
+  Sniper set (1 ATR) pay relatively more costs. Use the strategy's money rules and costs settings to see the result in dollars.
+- The SMC set on H1 is the default: no change gave more TP4 hits without a lower rate (its default rate in 2021-2023 was 42%).
+- The H1 Sniper at default settings hardly trades (4 trades in 2024-26); the best set makes it trade about 500 times a year.
+
+Checks: the file is v7.0.1 plus the switch (build script `Research/scratchpad/bestgrid/build_best_pine.py`, values from
+`collect.py` → `best_settings.json`; with the switch off every setting is your input). Pine checks: parses, 0 shadowing, 0 inline-title
+warnings, loop and strategy checks clean, 834 variables at the top level (v7.0.1: 798; the v4.8-v6.2 files compiled with 881). SMC block
+= the Python copy on every M5 bar June - Oct 2026 with the M5 set and with the M15 set (0 differences). The Sniper options the sets use
+(breakout mode, ATR stop, CVD off) are the same code in the Pine and in the research engine.
 
 ### Sniper accuracy research (November 2026, no code change)
 

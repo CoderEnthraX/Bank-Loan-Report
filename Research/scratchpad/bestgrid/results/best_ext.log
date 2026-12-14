@@ -1,0 +1,34 @@
+== sn 15
+round 7: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'zoneAtr': 1.5, 'volLen': 10} -> 1508 TP4 train (secs 1)
+round 8: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'zoneAtr': 1.5, 'volLen': 10, 'cvd': 0} -> 1578 TP4 train (secs 0)
+round 9: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'zoneAtr': 1.5, 'volLen': 10, 'cvd': 0, 'zone': 2} -> 1628 TP4 train (secs 0)
+round 10: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'zoneAtr': 1.5, 'volLen': 10, 'cvd': 0, 'zone': 2, 'cool': 0} -> 1664 TP4 train (secs 0)
+no improvement, stop
+tr base n 530 TP4 167 (31.5%) | best n 5074 TP4 1664 (32.8%)
+te base n 367 TP4 123 (33.5%) | best n 4885 TP4 1673 (34.2%)
+== sn 60
+round 7: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'volLen': 10, 'zoneAtr': 1.5} -> 464 TP4 train (secs 1)
+round 8: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'volLen': 10, 'zoneAtr': 1.5, 'cvd': 0} -> 487 TP4 train (secs 0)
+round 9: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'volLen': 10, 'zoneAtr': 1.5, 'cvd': 0, 'wickPct': 30.0} -> 492 TP4 train (secs 0)
+no improvement, stop
+tr base n 4 TP4 1 (25.0%) | best n 1425 TP4 492 (34.5%)
+te base n 4 TP4 0 (0.0%) | best n 1422 TP4 503 (35.4%)
+== vw 60
+round 7: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0, 'slopeBars': 0, 'dispAtr': 0.5, 'brkLen': 4} -> 269 TP4 train (secs 4)
+round 8: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0, 'slopeBars': 0, 'dispAtr': 0.5, 'brkLen': 4, 'structLen': 6} -> 274 TP4 train (secs 4)
+round 9: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0, 'slopeBars': 0, 'dispAtr': 0.5, 'brkLen': 4, 'structLen': 6, 'halfCap': True} -> 277 TP4 train (secs 5)
+no improvement, stop
+tr base n 461 TP4 144 (31.2%) | best n 859 TP4 277 (32.2%)
+te base n 423 TP4 145 (34.3%) | best n 756 TP4 269 (35.6%)
+== vw 15
+round 7: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0, 'momLen': 5, 'slopeBars': 0, 'vwapFilter': False, 'momAtr': 0.5} -> 914 TP4 train (secs 18)
+round 8: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0, 'momLen': 5, 'slopeBars': 0, 'vwapFilter': False, 'momAtr': 0.5, 'maxFills': 10} -> 943 TP4 train (secs 18)
+no improvement, stop
+tr base n 1609 TP4 526 (32.7%) | best n 2853 TP4 943 (33.1%)
+te base n 1559 TP4 528 (33.9%) | best n 2789 TP4 935 (33.5%)
+== vw 5
+round 7: {'dispClosePct': 45.0, 'momLen': 5, 'stopAtr': 1.4, 'maxFills': 20, 'dispAtr': 0.5, 'momAtr': 0.5} -> 2195 TP4 train (secs 55)
+no improvement, stop
+tr base n 3605 TP4 1174 (32.6%) | best n 6719 TP4 2195 (32.7%)
+te base n 3350 TP4 1143 (34.1%) | best n 6329 TP4 2161 (34.1%)
+ALLDONE

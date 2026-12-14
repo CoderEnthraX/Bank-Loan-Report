@@ -1,0 +1,69 @@
+== sn 5
+round 1: {'absSens': 0.8} -> 824 TP4 train (secs 1)
+round 2: {'absSens': 0.8, 'mode': 2} -> 1247 TP4 train (secs 1)
+round 3: {'absSens': 0.8, 'mode': 2, 'maxRisk': 2.0} -> 1475 TP4 train (secs 1)
+round 4: {'absSens': 0.8, 'mode': 2, 'maxRisk': 2.0, 'cvd': 0} -> 1611 TP4 train (secs 1)
+round 5: {'absSens': 0.8, 'mode': 2, 'maxRisk': 2.0, 'cvd': 0, 'bandMult': 0.5} -> 1663 TP4 train (secs 1)
+no improvement, stop
+tr base n 1576 TP4 539 (34.2%) | best n 4860 TP4 1663 (34.2%)
+te base n 1254 TP4 415 (33.1%) | best n 4364 TP4 1496 (34.3%)
+== sn 15
+round 1: {'mode': 2} -> 375 TP4 train (secs 0)
+round 2: {'mode': 2, 'slMode': 1} -> 497 TP4 train (secs 0)
+round 3: {'mode': 2, 'slMode': 1, 'absSens': 0.8} -> 710 TP4 train (secs 0)
+round 4: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0} -> 980 TP4 train (secs 0)
+round 5: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0} -> 1263 TP4 train (secs 0)
+round 6: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'zoneAtr': 1.5} -> 1437 TP4 train (secs 0)
+tr base n 530 TP4 167 (31.5%) | best n 4411 TP4 1437 (32.6%)
+te base n 367 TP4 123 (33.5%) | best n 4257 TP4 1456 (34.2%)
+== sn 60
+round 1: {'mode': 2} -> 125 TP4 train (secs 0)
+round 2: {'mode': 2, 'slMode': 1} -> 190 TP4 train (secs 0)
+round 3: {'mode': 2, 'slMode': 1, 'absSens': 0.8} -> 274 TP4 train (secs 0)
+round 4: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0} -> 372 TP4 train (secs 0)
+round 5: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0} -> 406 TP4 train (secs 0)
+round 6: {'mode': 2, 'slMode': 1, 'absSens': 0.8, 'slAtr': 1.0, 'maxDist': 0.0, 'volLen': 10} -> 436 TP4 train (secs 0)
+tr base n 4 TP4 1 (25.0%) | best n 1272 TP4 436 (34.3%)
+te base n 4 TP4 0 (0.0%) | best n 1281 TP4 458 (35.8%)
+== vw 5
+round 1: {'dispClosePct': 45.0} -> 1235 TP4 train (secs 42)
+round 2: {'dispClosePct': 45.0, 'momLen': 5} -> 1255 TP4 train (secs 42)
+round 3: {'dispClosePct': 45.0, 'momLen': 5, 'stopAtr': 1.4} -> 1268 TP4 train (secs 42)
+round 4: {'dispClosePct': 45.0, 'momLen': 5, 'stopAtr': 1.4, 'maxFills': 10} -> 1986 TP4 train (secs 43)
+round 5: {'dispClosePct': 45.0, 'momLen': 5, 'stopAtr': 1.4, 'maxFills': 10, 'dispAtr': 0.5} -> 2062 TP4 train (secs 48)
+round 6: {'dispClosePct': 45.0, 'momLen': 5, 'stopAtr': 1.4, 'maxFills': 20, 'dispAtr': 0.5} -> 2125 TP4 train (secs 43)
+tr base n 3605 TP4 1174 (32.6%) | best n 6508 TP4 2125 (32.7%)
+te base n 3350 TP4 1143 (34.1%) | best n 6067 TP4 2096 (34.5%)
+== vw 15
+round 1: {'stopAtr': 1.4} -> 609 TP4 train (secs 14)
+round 2: {'stopAtr': 1.4, 'dispBodyPct': 40.0} -> 672 TP4 train (secs 16)
+round 3: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0} -> 755 TP4 train (secs 15)
+round 4: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0, 'momLen': 5} -> 807 TP4 train (secs 15)
+round 5: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0, 'momLen': 5, 'slopeBars': 0} -> 847 TP4 train (secs 14)
+round 6: {'stopAtr': 1.4, 'dispBodyPct': 40.0, 'dispClosePct': 45.0, 'momLen': 5, 'slopeBars': 0, 'vwapFilter': False} -> 891 TP4 train (secs 14)
+tr base n 1609 TP4 526 (32.7%) | best n 2668 TP4 891 (33.4%)
+te base n 1559 TP4 528 (33.9%) | best n 2622 TP4 848 (32.3%)
+== vw 60
+round 1: {'momLen': 5} -> 160 TP4 train (secs 4)
+round 2: {'momLen': 5, 'dispClosePct': 45.0} -> 178 TP4 train (secs 3)
+round 3: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4} -> 200 TP4 train (secs 4)
+round 4: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0} -> 226 TP4 train (secs 3)
+round 5: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0, 'slopeBars': 0} -> 234 TP4 train (secs 4)
+round 6: {'momLen': 5, 'dispClosePct': 45.0, 'stopAtr': 1.4, 'dispBodyPct': 40.0, 'slopeBars': 0, 'dispAtr': 0.5} -> 249 TP4 train (secs 4)
+tr base n 461 TP4 144 (31.2%) | best n 795 TP4 249 (31.3%)
+te base n 423 TP4 145 (34.3%) | best n 726 TP4 266 (36.6%)
+== smc 5
+round 1: {'obSwing': False} -> 1189 TP4 train (secs 102)
+no improvement, stop
+tr base n 2448 TP4 815 (33.3%) | best n 3569 TP4 1189 (33.3%)
+te base n 2215 TP4 704 (31.8%) | best n 3274 TP4 1056 (32.3%)
+== smc 15
+round 1: {'msNone': True} -> 440 TP4 train (secs 28)
+round 2: {'msNone': True, 'obSwing': False} -> 682 TP4 train (secs 21)
+no improvement, stop
+tr base n 701 TP4 228 (32.5%) | best n 1941 TP4 682 (35.1%)
+te base n 718 TP4 239 (33.3%) | best n 1968 TP4 670 (34.0%)
+== smc 60
+no improvement, stop
+tr base n 179 TP4 75 (41.9%) | best n 179 TP4 75 (41.9%)
+te base n 186 TP4 66 (35.5%) | best n 186 TP4 66 (35.5%)

@@ -1368,6 +1368,14 @@ Other gold findings:
     (1,020 formulas, 0 errors). Result: TP4 (2R) is hit 32-34% for every setup (SMC H1 38%) = the random-entry 33%; LightGBM test AUC 0.48-0.53.
     TP4 is decided by the whole day: trend day with the trade 40-62%, trend day against 5-27%. Robust skip rules add about +1 to +3 TP4 points on
     M5/M15 (keeping 61-87% of signals), +4 to +6 on H1 (keeping 38-57%). Signal level, no costs, grid one-per-leg limit ignored.
+64. **v7.1: Auction Retest + Sniper + SMC with BEST SETTINGS (AUTO) (asked 2026-12-14).** New file
+    `TradingView/Auction_Retest_Sniper_SMC_Best_Strategy.pine` (+ `Research/scratchpad/Auction_Retest_Sniper_SMC_Best_Strategy.txt`);
+    v7.0.1 kept. Search `Research/scratchpad/tpr/best_search.py SETUP TF ROUNDS` (greedy, score = TP4 hits 2021-23 with the TP4 rate >= the
+    default's; one trade per leg; exit TP4; filters off), `dump_trades.py`, `combine.py` (legs, one at a time, TradingView grid same
+    direction, 20 fills / day). Build `Research/scratchpad/bestgrid/collect.py` -> `best_settings.json` -> `build_best_pine.py` (input X
+    renamed XIn + `X = bestOn ? preset : XIn`, only where the preset differs from the default; bestTf 0/1/2 = chart <= 450 s / <= 2250 s /
+    above). Results in `bestgrid/results/`. TP4 hits about x2 with about x2 trades, rate unchanged (33-36%): M5 grid test 2,029 -> 4,185,
+    M15 761 -> 2,605, H1 192 -> 696. Checks: lints clean, 834 globals, SMC run_mini 0 mismatches with the M5 / M15 sets.
 
 ## 5. Gold pipeline: scripts in order (`$S/gold`)
 
